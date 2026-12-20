@@ -651,6 +651,69 @@ class CalculerCompteCourantUseCaseTest {
                 .containsExactly(null, BigDecimal.valueOf(2_500), BigDecimal.valueOf(4_000));
     }
 
+    @Test
+    @DisplayName("Une dette collective se partage à parts égales, au franc près")
+    void dette_collective_partagee_a_parts_egales() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000), cotisationDe(AUTRE, 2L, 12_000));
+        creancesDuVehicule(detteDuVehicule(900L, 4_001, DEBUT.minusDays(30)));
+
+        List<DecompteBeneficiaire> decomptes =
+                useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
+
+        assertThat(decompteDe(decomptes, CHAUFFEUR).partDettesCollectives()).isEqualByComparingTo("2000");
+        assertThat(decompteDe(decomptes, AUTRE).partDettesCollectives()).isEqualByComparingTo("2001");
+        // Une seule écriture pour le document, quel que soit le nombre de payeurs.
+        assertThat(CalculerCompteCourantUseCase.compensationsCumulees(decomptes)).singleElement()
+                .satisfies(a -> assertThat(a.getMontant()).isEqualByComparingTo("4001"));
+    }
+
+    @Test
+    @DisplayName("Celui qui ne peut pas couvrir sa part donne ce qu'il a, l'autre complète")
+    void dette_collective_part_insuffisante() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000), cotisationDe(AUTRE, 2L, 1_000));
+        creancesDuVehicule(detteDuVehicule(900L, 6_000, DEBUT.minusDays(30)));
+
+        List<DecompteBeneficiaire> decomptes =
+                useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
+
+        assertThat(decompteDe(decomptes, AUTRE).getNet()).isEqualByComparingTo("0");
+        assertThat(decompteDe(decomptes, CHAUFFEUR).partDettesCollectives()).isEqualByComparingTo("5000");
+        assertThat(decompteDe(decomptes, CHAUFFEUR).getNet()).isEqualByComparingTo("5000");
+    }
+
+    @Test
+    @DisplayName("Les dettes collectives passent avant les dettes propres des collègues")
+    void dette_collective_avant_les_dettes_des_autres() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 5_000));
+        creancesDuVehicule(
+                creanceDe(AUTRE, 100L, 4_000, DEBUT.minusDays(40)),
+                detteDuVehicule(900L, 3_000, DEBUT.minusDays(5)));
+
+        List<DecompteBeneficiaire> decomptes =
+                useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
+
+        assertThat(decompteDe(decomptes, CHAUFFEUR).partDettesCollectives()).isEqualByComparingTo("3000");
+        assertThat(decompteDe(decomptes, AUTRE).getReliquat()).isEqualByComparingTo("2000");
+    }
+
+    @Test
+    @DisplayName("Un arrêté par chauffeur rappelle les dettes collectives sans les déduire")
+    void chauffeur_rappel_des_dettes_collectives() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
+        creancesDuVehicule(detteDuVehicule(900L, 4_000, DEBUT.minusDays(30)));
+
+        ArreteCompte apercu = useCase.construireApercu(PerimetreArrete.CHAUFFEUR, CHAUFFEUR, DEBUT, FIN);
+
+        assertThat(apercu.getReglements()).singleElement()
+                .satisfies(r -> assertThat(r.getMontantNet()).isEqualByComparingTo("10000"));
+        assertThat(apercu.getLignes()).noneMatch(l -> l.getSens() == SensArrete.DEBIT);
+        assertThat(apercu.getDettesRestantes()).singleElement()
+                .satisfies(d -> {
+                    assertThat(d.getChauffeurId()).isNull();
+                    assertThat(d.getReste()).isEqualByComparingTo("4000");
+                });
+    }
+
     // ── Aperçu ──────────────────────────────────────────────────────────────
 
     @Test

@@ -97,6 +97,14 @@ public class DecompteBeneficiaire {
         return fond.signum() > 0 || !allocations.isEmpty();
     }
 
+    /** Ce que son fonds a mis sur les dettes collectives du véhicule, que personne ne porte seul. */
+    public BigDecimal partDettesCollectives() {
+        return allocations.stream()
+                .filter(a -> a.getCreance().getChauffeurId() == null)
+                .map(Allocation::getMontant)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     /** Montant imputé à une créance donnée, zéro si le fonds ne l'a pas atteinte. */
     public BigDecimal montantCompense(LigneCreance creance) {
         return allocations.stream()

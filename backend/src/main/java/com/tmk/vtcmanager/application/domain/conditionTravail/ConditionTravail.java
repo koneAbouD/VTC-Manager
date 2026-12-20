@@ -39,6 +39,12 @@ public class ConditionTravail {
     String heureVersement;
     // Jours de travail de la semaine — vide = tous les jours (JOURNALIER)
     List<String> joursTravail;
+    /**
+     * Contraventions dues par l'équipe du véhicule (vrai, par défaut) ou par le
+     * seul chauffeur rattaché. Sans effet avec un seul chauffeur. Null : non
+     * précisé par l'appelant — la valeur enregistrée est conservée.
+     */
+    Boolean contraventionsCollectives;
     List<CotisationTemplate> cotisations;
     List<PenaliteTemplate> penalites;
 }

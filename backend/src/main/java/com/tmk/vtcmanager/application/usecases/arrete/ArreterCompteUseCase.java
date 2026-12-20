@@ -242,6 +242,7 @@ public class ArreterCompteUseCase {
                     .chauffeurNom(d.getChauffeurNom())
                     .totalCotisations(d.getFond())
                     .totalCreancesCompensees(d.getTotalCompense())
+                    .partDettesCollectives(d.partDettesCollectives())
                     .montantNet(d.getNet())
                     .reliquatReporte(d.getReliquat())
                     .reliquatAnterieur(d.getReliquatAnterieur())

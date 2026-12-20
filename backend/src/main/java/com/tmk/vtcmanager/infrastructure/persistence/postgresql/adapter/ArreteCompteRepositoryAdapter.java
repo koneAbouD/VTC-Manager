@@ -105,6 +105,7 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
             .chauffeurNom(rs.getString("chauffeur_nom"))
             .totalCotisations(rs.getBigDecimal("total_cotisations"))
             .totalCreancesCompensees(rs.getBigDecimal("total_creances_compensees"))
+            .partDettesCollectives(rs.getBigDecimal("part_dettes_collectives"))
             .montantNet(rs.getBigDecimal("montant_net"))
             .reliquatReporte(rs.getBigDecimal("reliquat_reporte"))
             .reliquatAnterieur(rs.getBigDecimal("reliquat_anterieur"))
@@ -157,8 +158,8 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
                 INSERT INTO reglements_arrete
                     (arrete_id, chauffeur_id, total_cotisations, total_creances_compensees,
                      montant_net, reliquat_reporte, mode_paiement, compte_tresorerie_id,
-                     operation_decaissement_id, reliquat_anterieur, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                     operation_decaissement_id, reliquat_anterieur, part_dettes_collectives, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
                 """,
                 reglements, reglements.size(),
                 (ps, r) -> {
@@ -173,6 +174,7 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
                     ps.setObject(9, r.getOperationDecaissementId());
                     ps.setBigDecimal(10, r.getReliquatAnterieur() != null
                             ? r.getReliquatAnterieur() : BigDecimal.ZERO);
+                    ps.setBigDecimal(11, r.getPartDettesCollectives());
                 });
     }
 

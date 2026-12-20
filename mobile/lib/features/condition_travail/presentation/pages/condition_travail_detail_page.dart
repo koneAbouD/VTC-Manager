@@ -102,6 +102,12 @@ class _ConditionTravailDetailPageState
                               label: 'Jours alternance',
                               value: '${_condition.joursAlternance} jour(s)',
                             ),
+                          _InfoRow(
+                            label: 'Contraventions',
+                            value: _condition.contraventionsCollectives
+                                ? 'Dette collective'
+                                : 'Dette individuelle',
+                          ),
                         ],
                         if (_condition.jourSalaire.isNotEmpty)
                           _InfoRow(

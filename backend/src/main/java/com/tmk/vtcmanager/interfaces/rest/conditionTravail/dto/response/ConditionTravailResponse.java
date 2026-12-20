@@ -25,6 +25,7 @@ public record ConditionTravailResponse(
         String jourVersement,
         String heureVersement,
         List<String> joursTravail,
+        boolean contraventionsCollectives,
         List<CotisationTemplateResponse> cotisations,
         List<PenaliteTemplateResponse> penalites
 ) {}

@@ -75,10 +75,20 @@ public class CreanceRepositoryAdapter implements CreanceRepository {
     }
 
     @Override
+    public List<CreanceChauffeur> getBalanceAgee() {
+        return balanceAgee("v.chauffeur_rattache_id", "v.chauffeur_rattache_id IS NOT NULL", FiltreCreances.AUCUN);
+    }
+
+    @Override
     public List<CreanceChauffeur> getBalanceAgee(FiltreCreances filtre) {
+        return balanceAgee("v.tiers_id", "v.tiers_type = 'CHAUFFEUR'", filtre);
+    }
+
+    /** @param chauffeur colonne qui désigne le chauffeur, {@code porteur} la condition qui la rend valide. */
+    private List<CreanceChauffeur> balanceAgee(String chauffeur, String porteur, FiltreCreances filtre) {
         Clause clause = Clause.de(filtre);
         return jdbcTemplate.query("""
-                SELECT v.tiers_id AS chauffeur_id,
+                SELECT %1$s AS chauffeur_id,
                        ch.nom, ch.prenom,
                        COUNT(*) AS nb_lignes,
                        COALESCE(SUM(v.restant) FILTER (WHERE v.date_reference >  CURRENT_DATE - 8), 0)  AS du_0_7,
@@ -87,12 +97,12 @@ public class CreanceRepositoryAdapter implements CreanceRepository {
                        COALESCE(SUM(v.restant) FILTER (WHERE v.date_reference <= CURRENT_DATE - 31), 0) AS du_plus_30,
                        SUM(v.restant) AS total
                 FROM v_creances_chauffeurs v
-                JOIN chauffeurs ch ON ch.id = v.tiers_id
+                JOIN chauffeurs ch ON ch.id = %1$s
                 LEFT JOIN vehicules veh ON veh.id = v.vehicule_id
-                WHERE v.tiers_type = 'CHAUFFEUR' AND v.sens = 'ILS_ME_DOIVENT'%s
-                GROUP BY v.tiers_id, ch.nom, ch.prenom
+                WHERE %2$s AND v.sens = 'ILS_ME_DOIVENT'%3$s
+                GROUP BY %1$s, ch.nom, ch.prenom
                 ORDER BY total DESC
-                """.formatted(clause.sql()),
+                """.formatted(chauffeur, porteur, clause.sql()),
                 (rs, i) -> CreanceChauffeur.builder()
                         .chauffeurId(rs.getLong("chauffeur_id"))
                         .chauffeurNom(rs.getString("nom"))

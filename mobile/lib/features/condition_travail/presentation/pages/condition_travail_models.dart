@@ -149,6 +149,10 @@ class ConditionTravailLocal {
   final String? jourVersement;
   final String heureVersement;
   final List<String> joursTravail;
+
+  /// Contraventions dues par l'équipe du véhicule (défaut) ou par le seul
+  /// chauffeur rattaché. Sans effet avec un seul chauffeur.
+  final bool contraventionsCollectives;
   final List<CotisationLocal> cotisations;
   final List<PenaliteLocal> penalites;
 
@@ -172,6 +176,7 @@ class ConditionTravailLocal {
     this.jourVersement,
     required this.heureVersement,
     this.joursTravail = const [],
+    this.contraventionsCollectives = true,
     required this.cotisations,
     required this.penalites,
   });
@@ -205,6 +210,8 @@ class ConditionTravailLocal {
                 ?.map((e) => e.toString())
                 .toList() ??
             const [],
+        contraventionsCollectives:
+            json['contraventionsCollectives'] as bool? ?? true,
         cotisations: (json['cotisations'] as List<dynamic>?)
                 ?.map((e) =>
                     CotisationLocal.fromJson(e as Map<String, dynamic>))
@@ -242,6 +249,7 @@ class ConditionTravailLocal {
         if (jourVersement != null) 'jourVersement': jourVersement,
         'heureVersement': heureVersement,
         'joursTravail': joursTravail,
+        'contraventionsCollectives': contraventionsCollectives,
         'cotisations': cotisations.map((c) => c.toJson()).toList(),
         'penalites': penalites.map((p) => p.toJson()).toList(),
       };

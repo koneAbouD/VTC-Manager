@@ -93,7 +93,7 @@ class ArreteDecomptePdfRendererTest {
     }
 
     @Test
-    @DisplayName("les dettes forment un seul tableau : type, compensé et reste dû côte à côte")
+    @DisplayName("les dettes individuelles forment un seul tableau : type, compensé et reste dû côte à côte")
     void tableauDesDettes() throws Exception {
         ArreteCompte a = arrete(PerimetreArrete.VEHICULE, List.of(
                 ligne(1, TypeDocumentCreance.COTISATION, SensArrete.CREDIT, 2, "2000"),
@@ -104,16 +104,19 @@ class ArreteDecomptePdfRendererTest {
                 DetteRestanteArrete.builder().document(TypeDocumentCreance.RECETTE).documentId(2L)
                         .chauffeurId(1L).chauffeurNom("Jean Kouassi").dateDocument(LocalDate.of(2026, 9, 5))
                         .montantDu(new BigDecimal("19000")).reste(new BigDecimal("4000")).build(),
-                DetteRestanteArrete.builder().document(TypeDocumentCreance.PENALITE).documentId(10L)
+                DetteRestanteArrete.builder().document(TypeDocumentCreance.CONTRAVENTION).documentId(10L)
+                        .immatriculation("1234 AB 01")
                         .dateDocument(LocalDate.of(2026, 9, 25))
                         .montantDu(new BigDecimal("3000")).reste(new BigDecimal("3000")).build()));
 
         String texte = texte(renderer.renderDecomptePdf(a));
-        assertThat(texte).contains("2. Dettes", "Type", "Compensé", "Reste dû",
+        assertThat(texte).contains("2. Dettes individuelles", "Type", "Compensé", "Reste dû",
                 "05/09/2026 Recette Jean Kouassi 15 000 4 000",
                 "07/09/2026 Contravention Jean Kouassi 10 000 0",
-                "25/09/2026 Pénalité Véhicule (sans chauffeur) 0 3 000",
-                "Total des dettes 25 000 7 000");
+                "25/09/2026 Contravention 1234 AB 01 0 3 000",
+                "Total des dettes individuelles 25 000 4 000",
+                "3. Dettes collectives du véhicule",
+                "Total des dettes collectives 0 3 000");
         assertThat(texte.split("05/09/2026 Recette", -1)).hasSize(2);
         assertThat(texte).doesNotContain("Recettes compensées", "Dettes restant dues");
     }
@@ -125,8 +128,8 @@ class ArreteDecomptePdfRendererTest {
                 avecReste(ligne(2, TypeDocumentCreance.RECETTE, SensArrete.DEBIT, 5, "15000"), "4000"))));
 
         String texte = texte(pdf);
-        assertThat(texte.indexOf("1. Cotisations")).isLessThan(texte.indexOf("2. Dettes"));
-        assertThat(texte.indexOf("2. Dettes")).isLessThan(texte.indexOf("4. Décompte"));
+        assertThat(texte.indexOf("1. Cotisations")).isLessThan(texte.indexOf("2. Dettes individuelles"));
+        assertThat(texte.indexOf("2. Dettes individuelles")).isLessThan(texte.indexOf("5. Décompte"));
         assertThat(texte).contains(
                 "Reste dû des périodes précédentes (repris) 5 000 FCFA",
                 "Cotisations versées sur la période 60 000 FCFA",
@@ -149,7 +152,7 @@ class ArreteDecomptePdfRendererTest {
         String texte = texte(pdf);
         assertThat(pages(pdf)).isGreaterThan(1);
         assertThat(texte).contains("Total des cotisations (30 versements) 60 000",
-                "Total des dettes 15 000 0", "1234 AB 01", "4. Décompte");
+                "Total des dettes individuelles 15 000 0", "1234 AB 01", "5. Décompte");
         assertThat(texte).doesNotContain("Pas de cotisation versée ce jour");
     }
 
@@ -171,19 +174,67 @@ class ArreteDecomptePdfRendererTest {
                         recetteAnnulee(15, null, motifLong)));
 
         String texte = texte(pdf);
-        assertThat(texte).contains("3. Recettes annulées", "Motif",
+        assertThat(texte).contains("4. Recettes annulées", "Motif",
                 "08/09/2026 Jean Kouassi 21 000 Jour férié ?",
                 "15/09/2026 Jean Kouassi — Véhicule au garage",
                 "recette non due",
                 "Une recette annulée n'est pas due");
-        assertThat(texte.indexOf("2. Dettes")).isLessThan(texte.indexOf("3. Recettes annulées"));
-        assertThat(texte.indexOf("3. Recettes annulées")).isLessThan(texte.indexOf("4. Décompte"));
+        assertThat(texte.indexOf("2. Dettes individuelles")).isLessThan(texte.indexOf("4. Recettes annulées"));
+        assertThat(texte.indexOf("4. Recettes annulées")).isLessThan(texte.indexOf("5. Décompte"));
     }
 
     @Test
     @DisplayName("sans recette annulée, la section le dit")
     void aucuneRecetteAnnulee() throws Exception {
         String texte = texte(renderer.renderDecomptePdf(arrete(PerimetreArrete.CHAUFFEUR, List.of())));
-        assertThat(texte).contains("3. Recettes annulées", "Aucune recette annulée sur la période.");
+        assertThat(texte).contains("4. Recettes annulées", "Aucune recette annulée sur la période.");
+    }
+
+    private static LigneArrete collective(long id, int jour, String montant) {
+        LigneArrete l = ligne(id, TypeDocumentCreance.CONTRAVENTION, SensArrete.DEBIT, jour, montant);
+        l.setChauffeurId(null);
+        l.setChauffeurNom(null);
+        return l;
+    }
+
+    private static ReglementArrete reglement(long id, String nom, String regle, String part, String net) {
+        return ReglementArrete.builder().chauffeurId(id).chauffeurNom(nom)
+                .totalCotisations(new BigDecimal("60000")).totalCreancesCompensees(new BigDecimal(regle))
+                .partDettesCollectives(new BigDecimal(part)).montantNet(new BigDecimal(net)).build();
+    }
+
+    @Test
+    @DisplayName("les dettes collectives ont leur tableau, et la part de chaque chauffeur est dite")
+    void dettesCollectives() throws Exception {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE, List.of(
+                ligne(2, TypeDocumentCreance.RECETTE, SensArrete.DEBIT, 5, "15000"),
+                collective(3, 7, "20000")));
+        a.setReglements(List.of(reglement(1, "Jean Kouassi", "25000", "10000", "35000"),
+                reglement(2, "Awa Traoré", "10000", "10000", "50000")));
+
+        String texte = texte(renderer.renderDecomptePdf(a));
+        assertThat(texte).contains(
+                "Total des dettes individuelles 15 000 0",
+                "07/09/2026 Contravention 1234 AB 01 20 000 0",
+                "Total des dettes collectives 20 000 0",
+                "Part réglée par Jean Kouassi 10 000 FCFA",
+                "Part réglée par Awa Traoré 10 000 FCFA",
+                "Dettes individuelles réglées avec ces cotisations 15 000 FCFA",
+                "Part des dettes collectives du véhicule 10 000 FCFA",
+                "Part des dettes collectives du véhicule 20 000 FCFA");
+    }
+
+    @Test
+    @DisplayName("sur un arrêté par chauffeur, les dettes collectives sont rappelées sans être déduites")
+    void dettesCollectivesRappeleesAuChauffeur() throws Exception {
+        ArreteCompte a = arrete(PerimetreArrete.CHAUFFEUR, List.of());
+        a.setDettesRestantes(List.of(DetteRestanteArrete.builder()
+                .document(TypeDocumentCreance.CONTRAVENTION).documentId(10L).immatriculation("1234 AB 01")
+                .dateDocument(LocalDate.of(2026, 9, 25)).reste(new BigDecimal("3000")).build()));
+
+        assertThat(texte(renderer.renderDecomptePdf(a))).contains(
+                "Aucune dette individuelle sur la période.",
+                "Total des dettes collectives 0 3 000",
+                "ne sont pas déduites ici");
     }
 }

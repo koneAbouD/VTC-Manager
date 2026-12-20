@@ -12,12 +12,19 @@ import java.util.List;
 /** Projections sur la vue v_creances_chauffeurs (balance des tiers). */
 public interface CreanceRepository {
 
-    /** Balance âgée agrégée par chauffeur, triée par total décroissant. */
-    default List<CreanceChauffeur> getBalanceAgee() {
-        return getBalanceAgee(FiltreCreances.AUCUN);
-    }
+    /**
+     * Balance âgée de l'actif : chaque créance est comptée au chauffeur de son
+     * document, dettes collectives comprises. Le mode de partage dit qui paie,
+     * pas si la somme est due — le bilan et la provision ne doivent pas en
+     * dépendre. Même périmètre que {@link #getBalanceAgeeALaDate}.
+     */
+    List<CreanceChauffeur> getBalanceAgee();
 
-    /** Même balance, restreinte au mois et au mot-clé de {@code filtre}. */
+    /**
+     * Balance âgée par débiteur, triée par total décroissant : ce que chaque
+     * chauffeur doit en propre, restreint au mois et au mot-clé de
+     * {@code filtre}. Les dettes collectives se lisent par véhicule.
+     */
     List<CreanceChauffeur> getBalanceAgee(FiltreCreances filtre);
 
     /**

@@ -143,10 +143,9 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
 
   // ── Décompte local (le serveur reste l'autorité) ────────────────────────────
 
-  /// Groupe les lignes de l'aperçu par bénéficiaire chauffeur. Les dettes du
-  /// véhicule lui-même — contraventions sans chauffeur rattaché — n'ont pas de
-  /// débiteur : elles forment un dernier groupe, sans fonds, que le fonds
-  /// commun des chauffeurs paie.
+  /// Groupe les lignes de l'aperçu par bénéficiaire chauffeur. Les dettes
+  /// collectives du véhicule n'ont pas de débiteur : elles forment un dernier
+  /// groupe, sans fonds, que les chauffeurs se partagent.
   List<_GroupeBeneficiaire> get _groupes {
     final apercu = _apercu;
     if (apercu == null) return const [];
@@ -157,7 +156,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
       final id = l.chauffeurId;
       final g = id == null
           ? (vehicule ??= _GroupeBeneficiaire(
-              _GroupeBeneficiaire.idVehicule, 'Dettes du véhicule'))
+              _GroupeBeneficiaire.idVehicule, 'Dettes collectives'))
           : parChauffeur.putIfAbsent(
               id, () => _GroupeBeneficiaire(id, noms[id] ?? 'Chauffeur #$id'));
       (l.estCredit ? g.cotisations : g.creances).add(l);
@@ -187,9 +186,10 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
   /// réponde tout de suite. Le serveur reste l'autorité : ce calcul ne décide
   /// de rien, il annonce.
   ///
-  /// Deux temps, comme lui : chacun éteint d'abord ses propres créances, puis —
-  /// sur un arrêté par véhicule seulement — ce qui lui reste passe aux dettes
-  /// des autres chauffeurs du véhicule, par antériorité. Reproduire un simple
+  /// Trois temps, comme lui : chacun éteint d'abord ses propres créances, puis —
+  /// sur un arrêté par véhicule seulement — les dettes collectives se partagent
+  /// à parts égales, et ce qui reste passe aux dettes des autres chauffeurs du
+  /// véhicule, par antériorité. Reproduire un simple
   /// min(fonds, créances) par chauffeur afficherait un net que l'arrêté ne
   /// verserait pas.
   _Decompte _calculer() {
@@ -198,12 +198,14 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
     final dispo = <int, double>{};
     final compense = <int, double>{};
     final pourAutrui = <int, double>{};
+    final collectif = <int, double>{};
     final reste = <String, double>{};
     for (final g in groupes) {
       fonds[g.chauffeurId] = _fondsGroupe(g);
       dispo[g.chauffeurId] = fonds[g.chauffeurId]!;
       compense[g.chauffeurId] = 0;
       pourAutrui[g.chauffeurId] = 0;
+      collectif[g.chauffeurId] = 0;
       for (final l in g.creances) {
         reste[_cleCreance(l)] = l.du;
       }
@@ -226,14 +228,48 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
       }
     }
 
+    // Parts égales entre les fonds disponibles, servis du plus petit au plus
+    // grand : ce que l'un ne peut pas couvrir passe aux suivants. Arrondi au
+    // franc, le dernier prenant le reste — comme le serveur.
+    void partager(LigneArrete l) {
+      final cle = _cleCreance(l);
+      final ids = [
+        for (final g in groupes)
+          if (dispo[g.chauffeurId]! > 0) g.chauffeurId
+      ]..sort((a, b) {
+          final parFonds = dispo[a]!.compareTo(dispo[b]!);
+          return parFonds != 0 ? parFonds : a.compareTo(b);
+        });
+      for (var i = 0; i < ids.length; i++) {
+        final id = ids[i];
+        final du = reste[cle] ?? 0;
+        final restants = ids.length - i;
+        final part = math.min(
+            dispo[id]!, restants == 1 ? du : (du / restants).floorToDouble());
+        dispo[id] = dispo[id]! - part;
+        compense[id] = compense[id]! + part;
+        collectif[id] = collectif[id]! + part;
+        reste[cle] = du - part;
+      }
+    }
+
     for (final g in groupes) {
       imputer(g, g.creances);
     }
     if (widget.perimetre == 'VEHICULE') {
-      final duVehicule = [for (final g in groupes) ...g.creances]
-        ..sort(_parAnteriorite);
+      final collectives = [
+        for (final g in groupes)
+          if (g.estCollectif) ...g.creances
+      ]..sort(_parAnteriorite);
+      for (final l in collectives.where(_creChoisie)) {
+        partager(l);
+      }
+      final desChauffeurs = [
+        for (final g in groupes)
+          if (!g.estCollectif) ...g.creances
+      ]..sort(_parAnteriorite);
       for (final g in groupes) {
-        imputer(g, duVehicule);
+        imputer(g, desChauffeurs);
       }
     }
 
@@ -250,8 +286,19 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
           g.creances.where(_avantPeriode).fold(0.0, (s, l) => s + l.du);
     }
 
-    return _Decompte(groupes, fonds, dispo, compense, pourAutrui, reliquat,
-        anterieur);
+    return _Decompte(groupes, fonds, dispo, compense, pourAutrui, collectif,
+        reliquat, anterieur);
+  }
+
+  /// Un arrêté par chauffeur ne règle pas les dettes collectives : le dire
+  /// avant de rendre un dépôt qui devrait en payer sa part.
+  static String _rappelCollectives(List<DetteRestanteArrete> dettes) {
+    final total = dettes.fold(0.0, (s, d) => s + d.reste);
+    final plaques = dettes.map((d) => d.immatriculation).nonNulls.toSet().join(', ');
+    return 'Dettes collectives non réglées : ${CurrencyFormatter.format(total)}'
+        '${plaques.isEmpty ? '' : ' ($plaques)'}. Elles ne sont pas déduites '
+        'ici : faites l\'arrêté par véhicule pour les partager entre les '
+        'chauffeurs.';
   }
 
   bool get _peutValider => _cotisationsChoisies.isNotEmpty;
@@ -462,10 +509,19 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
             _SyntheseCard(
               fonds: decompte.totalFonds,
               compense: decompte.totalCompense,
+              collectif: decompte.totalCollectif,
               net: decompte.totalNet,
               reliquat: decompte.totalReliquat,
               anterieur: decompte.totalAnterieur,
             ),
+            if (widget.perimetre == 'CHAUFFEUR' &&
+                apercu.dettesCollectivesRestantes.isNotEmpty) ...[
+              _MessageCard(
+                  _rappelCollectives(apercu.dettesCollectivesRestantes),
+                  Colors.orange.shade900,
+                  AppColors.headerButton),
+              const SizedBox(height: 8),
+            ],
             const SizedBox(height: 4),
             Row(
               children: [
@@ -563,6 +619,7 @@ class _Decompte {
   /// Ce que son fonds a éteint, chez lui comme chez les autres.
   final Map<int, double> _compense;
   final Map<int, double> _pourAutrui;
+  final Map<int, double> _collectif;
   /// Reste dû après l'arrêté sur ses créances datées jusqu'à la fin de période.
   final Map<int, double> _reliquat;
 
@@ -570,7 +627,7 @@ class _Decompte {
   final Map<int, double> _anterieur;
 
   const _Decompte(this.groupes, this._fonds, this._net, this._compense,
-      this._pourAutrui, this._reliquat, this._anterieur);
+      this._pourAutrui, this._collectif, this._reliquat, this._anterieur);
 
   double fonds(_GroupeBeneficiaire g) => _fonds[g.chauffeurId] ?? 0;
   double net(_GroupeBeneficiaire g) => _net[g.chauffeurId] ?? 0;
@@ -579,6 +636,9 @@ class _Decompte {
   /// Ce que le fonds de ce chauffeur a mis sur les dettes des AUTRES. Toujours
   /// nul hors arrêté par véhicule — c'est là que les fonds se mutualisent.
   double pourAutrui(_GroupeBeneficiaire g) => _pourAutrui[g.chauffeurId] ?? 0;
+
+  /// Sa part des dettes collectives du véhicule.
+  double collectif(_GroupeBeneficiaire g) => _collectif[g.chauffeurId] ?? 0;
 
   /// Ce qui reste dû sur SES créances de la période (et des précédentes) après
   /// l'arrêté, d'où que vienne l'argent qui les a entamées : une dette soldée
@@ -589,15 +649,16 @@ class _Decompte {
 
   double get totalFonds => groupes.fold(0.0, (s, g) => s + fonds(g));
   double get totalCompense => groupes.fold(0.0, (s, g) => s + compense(g));
+  double get totalCollectif => groupes.fold(0.0, (s, g) => s + collectif(g));
   double get totalNet => groupes.fold(0.0, (s, g) => s + net(g));
   double get totalReliquat => groupes.fold(0.0, (s, g) => s + reliquat(g));
   double get totalAnterieur => groupes.fold(0.0, (s, g) => s + anterieur(g));
 }
 
 /// Un bénéficiaire chauffeur : ses cotisations (crédit) et créances (débit).
-/// Ou, sous [idVehicule], les dettes du véhicule que personne ne porte.
+/// Ou, sous [idVehicule], les dettes collectives que personne ne porte seul.
 class _GroupeBeneficiaire {
-  /// Identifiant réservé au groupe des dettes du véhicule (aucun chauffeur).
+  /// Identifiant réservé au groupe des dettes collectives (aucun chauffeur).
   static const idVehicule = -1;
 
   final int chauffeurId;
@@ -606,12 +667,15 @@ class _GroupeBeneficiaire {
   final List<LigneArrete> creances = [];
   _GroupeBeneficiaire(this.chauffeurId, this.nom);
 
-  bool get estVehicule => chauffeurId == idVehicule;
+  bool get estCollectif => chauffeurId == idVehicule;
 }
 
 class _SyntheseCard extends StatelessWidget {
   final double fonds;
   final double compense;
+
+  /// Part de [compense] allée aux dettes collectives du véhicule.
+  final double collectif;
   final double net;
 
   /// Ce que le fonds ne couvre pas et qui restera dû après l'arrêté, sur
@@ -625,6 +689,7 @@ class _SyntheseCard extends StatelessWidget {
   const _SyntheseCard(
       {required this.fonds,
       required this.compense,
+      required this.collectif,
       required this.net,
       required this.reliquat,
       required this.anterieur});
@@ -645,8 +710,14 @@ class _SyntheseCard extends StatelessWidget {
                 Colors.red.shade900,
                 aide: 'repris par cet arrêté'),
           _ligne('Cotisations sélectionnées', fonds, AppColors.dark),
-          _ligne('− Dettes réglées avec ces cotisations', compense,
-              Colors.orange.shade900),
+          if (collectif > 0) ...[
+            _ligne('− Dettes individuelles', compense - collectif,
+                Colors.orange.shade900),
+            _ligne('− Dettes collectives', collectif, Colors.orange.shade900,
+                aide: 'partagées entre les chauffeurs'),
+          ] else
+            _ligne('− Dettes réglées avec ces cotisations', compense,
+                Colors.orange.shade900),
           const Divider(height: 18),
           _ligne('= À verser au chauffeur', net, Colors.green.shade800,
               gras: true),
@@ -667,18 +738,20 @@ class _SyntheseCard extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: gras ? FontWeight.w700 : FontWeight.w500,
-                      color: AppColors.dark)),
-              if (aide != null)
-                Text(aide,
-                    style: TextStyle(fontSize: 10.5, color: AppColors.hint)),
-            ],
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: gras ? FontWeight.w700 : FontWeight.w500,
+                        color: AppColors.dark)),
+                if (aide != null)
+                  Text(aide,
+                      style: TextStyle(fontSize: 10.5, color: AppColors.hint)),
+              ],
+            ),
           ),
           Text(CurrencyFormatter.format(montant),
               style: TextStyle(
@@ -715,8 +788,7 @@ class _GroupeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final net = decompte.net(groupe);
-    // Ce que son dépôt a mis sur les dettes des autres chauffeurs du véhicule
-    // ou du véhicule lui-même.
+    // Ce que son dépôt a mis sur les dettes des autres chauffeurs du véhicule.
     // Sans ce rappel, son net baisse sans que rien à l'écran ne dise pourquoi.
     final pourAutrui = decompte.pourAutrui(groupe);
     final anterieures = groupe.creances.where(etat._avantPeriode).toList();
@@ -743,7 +815,7 @@ class _GroupeCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           color: AppColors.dark)),
                 ),
-                if (!groupe.estVehicule)
+                if (!groupe.estCollectif)
                   Text('À verser ${CurrencyFormatter.format(net)}',
                       style: TextStyle(
                           fontSize: 12.5,
@@ -754,20 +826,48 @@ class _GroupeCard extends StatelessWidget {
               ],
             ),
           ),
-          if (groupe.estVehicule)
+          if (groupe.estCollectif)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
               child: Text(
-                  'Sans chauffeur rattaché : payées par le fonds commun, '
+                  'Dues par l\'équipe du véhicule : partagées à parts égales, '
                   'après les dettes de chaque chauffeur',
                   style: TextStyle(fontSize: 11, color: AppColors.hint)),
+            ),
+          if (groupe.estCollectif)
+            for (final g in decompte.groupes)
+              if (decompte.collectif(g) > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 2),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text('Part de ${g.nom}',
+                            style: TextStyle(
+                                fontSize: 12, color: AppColors.label)),
+                      ),
+                      Text(CurrencyFormatter.format(decompte.collectif(g)),
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.orange.shade900)),
+                    ],
+                  ),
+                ),
+          if (decompte.collectif(groupe) > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+              child: Text(
+                  'dont ${CurrencyFormatter.format(decompte.collectif(groupe))} '
+                  'pour sa part des dettes collectives',
+                  style: TextStyle(fontSize: 11, color: Colors.orange.shade900)),
             ),
           if (pourAutrui > 0)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
               child: Text(
-                  'dont ${CurrencyFormatter.format(pourAutrui)} pour les autres '
-                  'dettes du véhicule',
+                  'dont ${CurrencyFormatter.format(pourAutrui)} pour les dettes '
+                  'd\'autres chauffeurs du véhicule',
                   style: TextStyle(fontSize: 11, color: Colors.orange.shade900)),
             ),
           if (groupe.cotisations.isNotEmpty)

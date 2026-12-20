@@ -29,6 +29,11 @@ public class ReglementArrete {
     private String chauffeurNom;
     private BigDecimal totalCotisations;
     private BigDecimal totalCreancesCompensees;
+    /**
+     * Part de {@link #totalCreancesCompensees} allée aux dettes collectives du
+     * véhicule. Null sur un arrêté antérieur à cette donnée.
+     */
+    private BigDecimal partDettesCollectives;
     private BigDecimal montantNet;
     /**
      * Ce qui reste dû, après cet arrêté, sur les créances datées jusqu'à la fin

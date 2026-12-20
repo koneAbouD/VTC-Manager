@@ -117,6 +117,49 @@ void main() {
   });
 
   group('message', () {
+    test('la part des dettes collectives se distingue de la dette d\'autrui', () {
+      final part = PartDecompte.de(
+        ArreteCompte(
+          perimetre: 'VEHICULE',
+          perimetreId: 4,
+          periodeDebut: DateTime(2026, 8, 1),
+          periodeFin: DateTime(2026, 8, 31),
+          totalRestitue: 60000,
+          lignes: const [
+            LigneArrete(
+                document: 'RECETTE',
+                documentId: 7,
+                chauffeurId: 3,
+                montant: 30000,
+                sens: 'DEBIT'),
+            LigneArrete(
+                document: 'CONTRAVENTION',
+                documentId: 8,
+                montant: 20000,
+                sens: 'DEBIT'),
+          ],
+          reglements: const [
+            ReglementArrete(
+                chauffeurId: 3,
+                totalCotisations: 100000,
+                totalCreancesCompensees: 40000,
+                partDettesCollectives: 10000,
+                montantNet: 60000,
+                reliquatReporte: 0),
+          ],
+        ),
+        3,
+      );
+
+      expect(part.retenuPourLui, 30000);
+      expect(part.partCollective, 10000);
+      expect(part.retenuPourAutrui, 0);
+      expect(
+          composerDecompte(arreteVehicule(), 'Aya Traoré', part),
+          contains('• Votre part des dettes collectives du véhicule : '
+              '${montantRecu(10000)}'));
+    });
+
     test('le contributeur voit ce qui a été retenu pour lui et pour autrui', () {
       final aya = destinatairesDecompte(arreteVehicule(), contacts).first;
 

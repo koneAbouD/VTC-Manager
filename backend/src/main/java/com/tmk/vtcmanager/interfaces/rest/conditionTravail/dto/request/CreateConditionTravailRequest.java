@@ -73,6 +73,9 @@ public record CreateConditionTravailRequest(
         // Vide ou null = tous les jours. Valeurs : LUNDI, MARDI, MERCREDI, JEUDI, VENDREDI, SAMEDI, DIMANCHE
         List<String> joursTravail,
 
+        // Contraventions en dette collective (défaut) ou individuelle ; null = inchangé
+        Boolean contraventionsCollectives,
+
         @Valid
         List<CotisationTemplateRequest> cotisations,
 

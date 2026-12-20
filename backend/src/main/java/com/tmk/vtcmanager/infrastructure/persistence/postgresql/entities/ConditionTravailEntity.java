@@ -81,6 +81,11 @@ public class ConditionTravailEntity extends AbstractAuditEntity {
     @Column(name = "montant_jour_ferie", precision = 15, scale = 2)
     private BigDecimal montantJourFerie;
 
+    // Contraventions : dette collective du véhicule (défaut) ou du seul chauffeur
+    @Column(name = "contraventions_collectives", nullable = false)
+    @Builder.Default
+    private boolean contraventionsCollectives = true;
+
     // MOBILE_MONEY | ESPECE | VIREMENT
     @Column(nullable = false)
     private String modeEncaissement;

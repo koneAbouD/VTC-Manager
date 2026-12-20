@@ -10,6 +10,8 @@ public record ReglementArreteResponse(
         String chauffeurNom,
         BigDecimal totalCotisations,
         BigDecimal totalCreancesCompensees,
+        /** Part des dettes réglées allée aux dettes collectives du véhicule. Null sur un arrêté ancien. */
+        BigDecimal partDettesCollectives,
         BigDecimal montantNet,
         /** Reste dû sur les créances datées jusqu'à la fin de période, reporté sur l'arrêté suivant. */
         BigDecimal reliquatReporte,

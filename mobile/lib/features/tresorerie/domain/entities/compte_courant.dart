@@ -99,6 +99,9 @@ class LigneArrete {
 
   bool get estCredit => sens == 'CREDIT';
 
+  /// Dette de l'équipe du véhicule : aucun chauffeur ne la porte seul.
+  bool get estCollective => !estCredit && chauffeurId == null;
+
   /// Le dû de la ligne. Hors aperçu le serveur ne l'envoie pas : le montant
   /// figé est alors tout ce qu'on sait du document.
   double get du => restant ?? montant;
@@ -130,7 +133,7 @@ class DetteRestanteArrete {
   final String document; // RECETTE | PENALITE | CONTRAVENTION
   final int documentId;
 
-  /// Null : dette du véhicule sans chauffeur rattaché.
+  /// Null : dette collective, due par l'équipe du véhicule.
   final int? chauffeurId;
   final int? vehiculeId;
   final String? immatriculation;
@@ -152,6 +155,8 @@ class DetteRestanteArrete {
     this.montantDu,
     required this.reste,
   });
+
+  bool get estCollective => chauffeurId == null;
 
   /// Vrai si la créance a déjà été entamée : son reste n'est pas son montant.
   bool get entamee => montantDu != null && montantDu! > reste;
@@ -177,6 +182,10 @@ class ReglementArrete {
   final String? chauffeurNom;
   final double totalCotisations;
   final double totalCreancesCompensees;
+
+  /// Part de [totalCreancesCompensees] allée aux dettes collectives du
+  /// véhicule. Nulle sur un arrêté antérieur à cette donnée.
+  final double? partDettesCollectives;
   final double montantNet;
 
   /// Reste dû sur les créances datées jusqu'à la fin de période, reporté sur
@@ -193,6 +202,7 @@ class ReglementArrete {
     this.chauffeurNom,
     required this.totalCotisations,
     required this.totalCreancesCompensees,
+    this.partDettesCollectives,
     required this.montantNet,
     required this.reliquatReporte,
     this.reliquatAnterieur = 0,
@@ -208,6 +218,8 @@ class ReglementArrete {
         totalCotisations: (j['totalCotisations'] as num?)?.toDouble() ?? 0,
         totalCreancesCompensees:
             (j['totalCreancesCompensees'] as num?)?.toDouble() ?? 0,
+        partDettesCollectives:
+            (j['partDettesCollectives'] as num?)?.toDouble(),
         montantNet: (j['montantNet'] as num?)?.toDouble() ?? 0,
         reliquatReporte: (j['reliquatReporte'] as num?)?.toDouble() ?? 0,
         reliquatAnterieur: (j['reliquatAnterieur'] as num?)?.toDouble() ?? 0,
@@ -282,6 +294,16 @@ class ArreteCompte {
   /// Total des créances compensées, tous bénéficiaires confondus.
   double get totalCompense =>
       reglements.fold(0, (s, r) => s + r.totalCreancesCompensees);
+
+  /// Part de [totalCompense] allée aux dettes collectives. Lue sur les lignes :
+  /// les arrêtés anciens n'en consignent pas la répartition.
+  double get totalCollectifCompense => lignes
+      .where((l) => l.estCollective)
+      .fold(0, (s, l) => s + l.montant);
+
+  /// Dettes collectives laissées ouvertes.
+  List<DetteRestanteArrete> get dettesCollectivesRestantes =>
+      dettesRestantes.where((d) => d.estCollective).toList();
 
   /// Reste dû à la fin de la période, reporté sur l'arrêté suivant.
   double get totalReliquat =>

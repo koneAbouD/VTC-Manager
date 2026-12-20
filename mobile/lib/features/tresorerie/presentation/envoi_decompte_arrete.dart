@@ -35,8 +35,11 @@ class PartDecompte {
   /// Ce que son fonds a éteint sur SES créances.
   final double retenuPourLui;
 
-  /// Ce que son fonds a éteint sur les créances d'autres chauffeurs du véhicule
-  /// ou du véhicule lui-même (contraventions sans chauffeur rattaché).
+  /// Sa part des dettes collectives du véhicule. Nulle sur un arrêté ancien,
+  /// qui ne la consigne pas : elle reste alors dans [retenuPourAutrui].
+  final double partCollective;
+
+  /// Ce que son fonds a éteint sur les créances d'autres chauffeurs du véhicule.
   final double retenuPourAutrui;
 
   /// Ses créances éteintes par le fonds d'autres chauffeurs du véhicule.
@@ -45,6 +48,7 @@ class PartDecompte {
   const PartDecompte._({
     required this.reglement,
     required this.retenuPourLui,
+    required this.partCollective,
     required this.retenuPourAutrui,
     required this.soldeParAutrui,
   });
@@ -61,7 +65,9 @@ class PartDecompte {
     final sesCreancesEteintes = arrete.lignes
         .where((l) => !l.estCredit && l.chauffeurId == chauffeurId)
         .fold<double>(0, (s, l) => s + l.montant);
-    final double retenu = reglement?.totalCreancesCompensees ?? 0;
+    final double partCollective = reglement?.partDettesCollectives ?? 0;
+    final double retenu =
+        (reglement?.totalCreancesCompensees ?? 0) - partCollective;
     // Chacun éteint d'abord ses propres créances et ne finance les autres
     // qu'avec ce qui lui reste. Son fonds a donc couvert les siennes à hauteur
     // de ce qu'il a retenu ; le surplus est allé à autrui, et ce qu'il n'a pas
@@ -70,6 +76,7 @@ class PartDecompte {
     return PartDecompte._(
       reglement: reglement,
       retenuPourLui: pourLui,
+      partCollective: partCollective,
       retenuPourAutrui: retenu - pourLui,
       soldeParAutrui: sesCreancesEteintes - pourLui,
     );
@@ -192,6 +199,9 @@ String composerDecompte(
       '• Vos cotisations : ${montantRecu(part.cotisations)}',
     if (_significatif(part.retenuPourLui))
       '• Retenu pour vos créances : ${montantRecu(part.retenuPourLui)}',
+    if (_significatif(part.partCollective))
+      '• Votre part des dettes collectives du véhicule : '
+          '${montantRecu(part.partCollective)}',
     if (_significatif(part.retenuPourAutrui))
       '• Retenu pour d\'autres dettes du véhicule : '
           '${montantRecu(part.retenuPourAutrui)}',

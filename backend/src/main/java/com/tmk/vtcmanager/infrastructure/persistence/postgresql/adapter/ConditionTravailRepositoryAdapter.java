@@ -74,6 +74,12 @@ public class ConditionTravailRepositoryAdapter implements ConditionTravailReposi
         entity.setJourVersement(conditionTravail.getJourVersement());
         entity.setHeureVersement(conditionTravail.getHeureVersement());
 
+        // Un client qui ignore ce réglage ne doit pas l'écraser : absent, il garde
+        // la valeur enregistrée (collective pour une condition neuve).
+        if (conditionTravail.getContraventionsCollectives() != null) {
+            entity.setContraventionsCollectives(conditionTravail.getContraventionsCollectives());
+        }
+
         // Jours de travail
         if (entity.getJoursTravail() == null) {
             entity.setJoursTravail(new ArrayList<>());

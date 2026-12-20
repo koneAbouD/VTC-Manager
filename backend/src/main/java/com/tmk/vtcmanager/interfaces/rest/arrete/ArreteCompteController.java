@@ -180,7 +180,8 @@ public class ArreteCompteController {
     public static ArreteResponse toArrete(ArreteCompte a) {
         List<ReglementArreteResponse> reglements = a.getReglements().stream()
                 .map(r -> new ReglementArreteResponse(r.getChauffeurId(), r.getChauffeurNom(),
-                        r.getTotalCotisations(), r.getTotalCreancesCompensees(), r.getMontantNet(),
+                        r.getTotalCotisations(), r.getTotalCreancesCompensees(),
+                        r.getPartDettesCollectives(), r.getMontantNet(),
                         r.getReliquatReporte(), r.getReliquatAnterieur(), r.getModePaiement(), r.getCompteTresorerieId(),
                         r.getOperationDecaissementId()))
                 .toList();

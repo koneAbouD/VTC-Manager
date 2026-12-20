@@ -94,6 +94,7 @@ class _ConditionTravailWizardPageState
   bool _jourSalaireActif = false;
   String _jourSalaire = 'DIMANCHE';
   bool _feriesActif = false;
+  bool _contraventionsCollectives = true;
 
   Set<String> _joursSlot1 = {};
   Set<String> _joursSlot2 = {};
@@ -153,6 +154,7 @@ class _ConditionTravailWizardPageState
     _objectifCtrl.text = c.objectifRecette.toStringAsFixed(0);
     _montantJourCtrl.text = c.montantJourSalaire?.toStringAsFixed(0) ?? '';
     _feriesActif = c.feriesConsideres;
+    _contraventionsCollectives = c.contraventionsCollectives;
     _montantFerieCtrl.text = c.montantJourFerie?.toStringAsFixed(0) ?? '';
     _modeEncaissement = c.modeEncaissement ?? 'MOBILE_MONEY';
     _typeRecette = c.typeRecette;
@@ -276,6 +278,7 @@ class _ConditionTravailWizardPageState
         'montantJourFerie':
             _feriesActif ? (double.tryParse(_montantFerieCtrl.text) ?? 0) : null,
         'joursTravail': _joursTravail().toList(),
+        'contraventionsCollectives': _contraventionsCollectives,
         'modeEncaissement': _modeEncaissement,
         'typeRecette': _typeRecette,
         'objectifRecette': double.tryParse(_objectifCtrl.text) ?? 0,
@@ -682,6 +685,51 @@ class _ConditionTravailWizardPageState
           ],
         ]),
 
+        // ── Contraventions ────────────────────────────────────────────────
+        // Sans équipe, il n'y a pas de collectif : un chauffeur seul doit
+        // toujours ses contraventions.
+        if (_nbChauffeurs == 2) ...[
+          const SizedBox(height: 14),
+          _FormCard(children: [
+            const _CardSectionTitle(
+                'Contraventions', Icons.receipt_long_rounded),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Dette collective',
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.noir87)),
+                      const SizedBox(height: 2),
+                      Text(
+                        _contraventionsCollectives
+                            ? 'Partagée à parts égales entre les chauffeurs du '
+                                'véhicule, à la restitution des cotisations.'
+                            : 'Individuelle : due par le seul chauffeur '
+                                'rattaché à la contravention.',
+                        style:
+                            TextStyle(fontSize: 12, color: AppColors.grey500),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Switch(
+                  key: const Key('contraventions_collectives'),
+                  value: _contraventionsCollectives,
+                  activeThumbColor: _kPrimary,
+                  onChanged: (v) =>
+                      setState(() => _contraventionsCollectives = v),
+                ),
+              ],
+            ),
+          ]),
+        ],
       ],
     );
   }

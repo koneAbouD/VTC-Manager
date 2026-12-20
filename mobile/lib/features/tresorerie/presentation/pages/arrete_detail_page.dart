@@ -91,15 +91,22 @@ class ArreteDetailPage extends ConsumerWidget {
                 ('Contraventions compensées', 'CONTRAVENTION', 'DEBIT'),
                 ('Pénalités compensées', 'PENALITE', 'DEBIT'),
               ])
-                ..._rubrique(a, titre, document, sens),
-              if (a.dettesRestantes.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                _Section('Dettes restant dues (${a.dettesRestantes.length})'),
-                for (final d in a.dettesRestantes)
-                  _DetteTile(dette: d, parVehicule: a.perimetre == 'VEHICULE'),
-                _TotalDettes(
-                    total: a.dettesRestantes.fold(0.0, (s, d) => s + d.reste)),
-              ],
+                ..._rubrique(
+                    titre,
+                    a.lignes.where((l) =>
+                        l.document == document &&
+                        l.sens == sens &&
+                        !l.estCollective)),
+              ..._rubrique('Dettes collectives compensées',
+                  a.lignes.where((l) => l.estCollective)),
+              ..._restantes('Dettes restant dues', 'Reporté sur l\'arrêté suivant',
+                  a.dettesRestantes.where((d) => !d.estCollective).toList()),
+              ..._restantes(
+                  'Dettes collectives restant dues',
+                  a.perimetre == 'VEHICULE'
+                      ? 'Reporté sur l\'arrêté suivant'
+                      : 'À régler par l\'arrêté du véhicule',
+                  a.dettesCollectivesRestantes),
             ],
           );
         },
@@ -107,12 +114,23 @@ class ArreteDetailPage extends ConsumerWidget {
     );
   }
 
-  /// Les lignes d'un type, par date ; rien si l'arrêté n'en compte aucune.
-  List<Widget> _rubrique(
-      ArreteCompte a, String titre, String document, String sens) {
-    final lignes = a.lignes
-        .where((l) => l.document == document && l.sens == sens)
-        .toList()
+  /// Dettes laissées ouvertes et leur total ; rien s'il n'y en a pas.
+  List<Widget> _restantes(
+      String titre, String libelleTotal, List<DetteRestanteArrete> dettes) {
+    if (dettes.isEmpty) return const [];
+    return [
+      const SizedBox(height: 16),
+      _Section('$titre (${dettes.length})'),
+      for (final d in dettes) _DetteTile(dette: d),
+      _TotalDettes(
+          libelle: libelleTotal,
+          total: dettes.fold(0.0, (s, d) => s + d.reste)),
+    ];
+  }
+
+  /// Les lignes d'une rubrique, par date ; rien si l'arrêté n'en compte aucune.
+  List<Widget> _rubrique(String titre, Iterable<LigneArrete> choisies) {
+    final lignes = choisies.toList()
       ..sort((x, y) => (x.dateDocument ?? DateTime(9999))
           .compareTo(y.dateDocument ?? DateTime(9999)));
     if (lignes.isEmpty) return const [];
@@ -293,8 +311,17 @@ class _Synthese extends StatelessWidget {
                 Colors.red.shade900,
                 aide: 'repris par cet arrêté'),
           _row('Cotisations versées', arrete.totalCotisations, AppColors.dark),
-          _row('− Dettes réglées avec ces cotisations', arrete.totalCompense,
-              Colors.orange.shade900),
+          if (arrete.totalCollectifCompense > 0) ...[
+            _row(
+                '− Dettes individuelles',
+                arrete.totalCompense - arrete.totalCollectifCompense,
+                Colors.orange.shade900),
+            _row('− Dettes collectives', arrete.totalCollectifCompense,
+                Colors.orange.shade900,
+                aide: 'partagées entre les chauffeurs'),
+          ] else
+            _row('− Dettes réglées avec ces cotisations', arrete.totalCompense,
+                Colors.orange.shade900),
           const Divider(height: 18),
           _row('= Versé au chauffeur', arrete.totalRestitue,
               Colors.green.shade800,
@@ -405,6 +432,8 @@ class _ReglementTile extends StatelessWidget {
                         'repris ${CurrencyFormatter.format(reglement.reliquatAnterieur)}',
                       'cotisations ${CurrencyFormatter.format(reglement.totalCotisations)}',
                       'dettes réglées ${CurrencyFormatter.format(reglement.totalCreancesCompensees)}',
+                      if ((reglement.partDettesCollectives ?? 0) > 0)
+                        'dont part collective ${CurrencyFormatter.format(reglement.partDettesCollectives!)}',
                     ].join(' · '),
                     style: TextStyle(fontSize: 11.5, color: AppColors.label)),
                 if (reglement.reliquatReporte > 0)
@@ -476,8 +505,7 @@ class _LigneTile extends StatelessWidget {
                       ligne.dateDocument != null
                           ? fmtDate(ligne.dateDocument)
                           : '#${ligne.documentId}',
-                      // Dette du véhicule, payée par le fonds commun.
-                      if (!credit && ligne.chauffeurId == null) 'dette du véhicule',
+                      if (ligne.estCollective) 'dette collective',
                     ].join(' · '),
                     style: TextStyle(fontSize: 11, color: AppColors.hint)),
               ],
@@ -508,8 +536,7 @@ class _LigneTile extends StatelessWidget {
 /// elle a déjà été entamée.
 class _DetteTile extends StatelessWidget {
   final DetteRestanteArrete dette;
-  final bool parVehicule;
-  const _DetteTile({required this.dette, required this.parVehicule});
+  const _DetteTile({required this.dette});
 
   String get _label => switch (dette.document) {
         'RECETTE' => 'Recette',
@@ -541,8 +568,7 @@ class _DetteTile extends StatelessWidget {
                       dette.dateDocument != null
                           ? fmtDate(dette.dateDocument)
                           : '#${dette.documentId}',
-                      if (parVehicule && dette.chauffeurId == null)
-                        'dette du véhicule',
+                      if (dette.estCollective) 'dette collective',
                     ].join(' · '),
                     style: TextStyle(fontSize: 11, color: AppColors.hint)),
               ],
@@ -568,8 +594,9 @@ class _DetteTile extends StatelessWidget {
 }
 
 class _TotalDettes extends StatelessWidget {
+  final String libelle;
   final double total;
-  const _TotalDettes({required this.total});
+  const _TotalDettes({required this.libelle, required this.total});
 
   @override
   Widget build(BuildContext context) {
@@ -578,7 +605,7 @@ class _TotalDettes extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text('Reporté sur l\'arrêté suivant',
+          Text(libelle,
               style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
