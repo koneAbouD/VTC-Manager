@@ -6,6 +6,7 @@ import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
+import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
 import com.tmk.vtcmanager.application.domain.recette.LigneRecette;
 import com.tmk.vtcmanager.application.domain.recette.LigneRecetteFiltres;
 import com.tmk.vtcmanager.application.domain.recette.StatutLigneRecette;
@@ -14,6 +15,7 @@ import com.tmk.vtcmanager.application.ports.document.ArreteDocumentRenderer;
 import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
 import com.tmk.vtcmanager.application.ports.persistence.ArreteCompteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
+import com.tmk.vtcmanager.application.ports.persistence.ContraventionRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneRecetteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
 import lombok.RequiredArgsConstructor;
@@ -21,10 +23,12 @@ import lombok.RequiredArgsConstructor;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -42,6 +46,7 @@ public class GetArreteDecompteUseCase {
     private final VehiculeRepository vehiculeRepository;
     private final ChauffeurRepository chauffeurRepository;
     private final ArreteCompteRepository arreteCompteRepository;
+    private final ContraventionRepository contraventionRepository;
 
     public byte[] executer(Long arreteId) {
         ArreteCompte arrete = getArreteUseCase.detail(arreteId)
@@ -104,7 +109,48 @@ public class GetArreteDecompteUseCase {
         abregerNoms(arrete, annulees);
         arrete.setPrecedent(arreteCompteRepository.findPrecedent(arrete.getPerimetre(), arrete.getPerimetreId(),
                 arrete.debutMois(), arrete.getId()).orElse(null));
+        arrete.setContraventionsSansChauffeur(contraventionsSansChauffeur(arrete));
         return arreteDocumentRenderer.renderDecomptePdf(arrete, annulees);
+    }
+
+    /**
+     * Les contraventions que personne ne porte parce qu'aucun chauffeur n'y est
+     * rattaché, là où la condition de travail les veut individuelles. Celles
+     * qui ont un chauffeur ont été arrêtées comme dette collective : un
+     * changement de réglage depuis ne réécrit pas l'arrêté.
+     */
+    private Set<Long> contraventionsSansChauffeur(ArreteCompte arrete) {
+        Map<Long, Long> vehiculeParContravention = new HashMap<>();
+        for (LigneArrete l : arrete.getLignes()) {
+            if (l.getDocument() == TypeDocumentCreance.CONTRAVENTION && l.getChauffeurId() == null) {
+                vehiculeParContravention.put(l.getDocumentId(), l.getVehiculeId());
+            }
+        }
+        for (DetteRestanteArrete d : arrete.getDettesRestantes()) {
+            if (d.getDocument() == TypeDocumentCreance.CONTRAVENTION && d.getChauffeurId() == null) {
+                vehiculeParContravention.put(d.getDocumentId(), d.getVehiculeId());
+            }
+        }
+        Map<Long, Boolean> individuelles = new HashMap<>();
+        Set<Long> sansChauffeur = new HashSet<>();
+        vehiculeParContravention.forEach((id, vehiculeId) -> {
+            if (vehiculeId == null || !individuelles.computeIfAbsent(vehiculeId, this::contraventionsIndividuelles)) {
+                return;
+            }
+            contraventionRepository.findById(id)
+                    .filter(c -> c.getChauffeur() == null)
+                    .ifPresent(c -> sansChauffeur.add(id));
+        });
+        return sansChauffeur;
+    }
+
+    /** Même règle que la vue des créances : collectif suppose le réglage et une équipe. */
+    private boolean contraventionsIndividuelles(Long vehiculeId) {
+        return vehiculeRepository.findById(vehiculeId)
+                .map(v -> v.getConditionTravail() == null
+                        || Boolean.FALSE.equals(v.getConditionTravail().getContraventionsCollectives())
+                        || v.getConditionTravail().getNbChauffeurs() <= 1)
+                .orElse(false);
     }
 
     /**

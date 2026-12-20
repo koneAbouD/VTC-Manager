@@ -8,7 +8,9 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Arrêté de compte : compensation des dettes et créances réciproques d'un
@@ -45,6 +47,14 @@ public class ArreteCompte {
      * s'il n'y en a pas.
      */
     private ArreteCompte precedent;
+
+    /**
+     * Contraventions sans chauffeur rattaché d'un véhicule où elles sont
+     * individuelles (transient, résolu pour le décompte). Personne n'en est le
+     * débiteur, mais elles ne sont pas pour autant une dette de l'équipe.
+     */
+    @Builder.Default
+    private Set<Long> contraventionsSansChauffeur = new HashSet<>();
 
     @Builder.Default
     private List<LigneArrete> lignes = new ArrayList<>();

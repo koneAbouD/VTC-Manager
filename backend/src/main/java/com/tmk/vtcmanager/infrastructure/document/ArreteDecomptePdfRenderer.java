@@ -91,11 +91,11 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
 
                 entete(c, arrete, debut, fin);
                 cotisations(c, arrete, debut, fin, parVehicule);
-                List<Dette> dettes = rassemblerDettes(arrete);
+                List<Dette> dettes = parChauffeur(rassemblerDettes(arrete), arrete, parVehicule);
                 dettes(c, dettes, arrete.getPrecedent(), debut, parVehicule);
                 recettesAnnulees(c, recettesAnnulees, parVehicule);
                 decompte(c, arrete, dettes, parVehicule);
-                notes(c, parVehicule);
+                notes(c, parVehicule, dettes.stream().anyMatch(d -> d.collective));
             }
             document.save(out);
             return out.toByteArray();
@@ -200,23 +200,25 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
     private static final class Dette {
         LocalDate date;
         TypeDocumentCreance type;
+        Long documentId;
         Long chauffeurId;
         String chauffeurNom;
         String immatriculation;
         /** Due par l'équipe du véhicule : aucun chauffeur ne la porte seul. */
         boolean collective;
-        /** Ce que le document réclamait ; null si l'origine est introuvable. */
-        BigDecimal montantDu;
+        /** Part d'un chauffeur dans une dette collective : « 1/2 ». Null si la dette est entière. */
+        String fraction;
+        /** Contravention individuelle dont on ne connaît pas le conducteur. */
+        boolean sansChauffeur;
         double compense;
         double reste;
 
         /**
-         * Compensé + reste peut être inférieur au montant : le chauffeur a pu en
-         * payer une partie avant l'arrêté. À défaut d'origine connue, leur somme
-         * est tout ce qu'on sait de la dette.
+         * Ce qu'il restait à payer en entrant dans l'arrêté : les versements
+         * faits avant n'y sont plus, et compensé + reste dû y retombe toujours.
          */
         double montant() {
-            return montantDu != null ? montantDu.doubleValue() : compense + reste;
+            return compense + reste;
         }
     }
 
@@ -232,13 +234,13 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         for (LigneArrete l : arrete.getLignes()) {
             if (l.getSens() != SensArrete.DEBIT) continue;
             Dette d = dettes.computeIfAbsent(l.getDocument() + ":" + l.getDocumentId(), k -> new Dette());
+            d.documentId = l.getDocumentId();
             d.collective = l.getChauffeurId() == null;
             d.chauffeurId = l.getChauffeurId();
             d.type = l.getDocument();
             d.date = l.getDateDocument();
             d.chauffeurNom = l.getChauffeurNom();
             d.immatriculation = l.getImmatriculation();
-            d.montantDu = l.getMontantDu();
             d.compense += montant(l.getMontant());
             d.reste = Math.max(d.reste, montant(l.getResteApres()));
         }
@@ -246,6 +248,7 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
             for (DetteRestanteArrete r : arrete.getDettesRestantes()) {
                 Dette d = dettes.computeIfAbsent(r.getDocument() + ":" + r.getDocumentId(), k -> {
                     Dette nouvelle = new Dette();
+                    nouvelle.documentId = r.getDocumentId();
                     nouvelle.collective = r.getChauffeurId() == null;
                     nouvelle.chauffeurId = r.getChauffeurId();
                     return nouvelle;
@@ -254,7 +257,6 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                 if (d.date == null) d.date = r.getDateDocument();
                 if (d.chauffeurNom == null) d.chauffeurNom = r.getChauffeurNom();
                 if (d.immatriculation == null) d.immatriculation = r.getImmatriculation();
-                if (d.montantDu == null) d.montantDu = r.getMontantDu();
                 d.reste = montant(r.getReste());
             }
         }
@@ -265,13 +267,66 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                 .toList();
     }
 
+    /**
+     * Donne à chaque dette un porteur que le chauffeur comprend.
+     *
+     * <p>Arrêté par véhicule : une dette collective devient une ligne par
+     * chauffeur ayant cotisé, à parts égales — ce qui en est réglé comme ce
+     * qu'il en reste. Avec moins de deux cotisants il n'y a pas de partage à
+     * montrer : la ligne reste à l'équipe, pour ne pas charger l'un de tout.</p>
+     *
+     * <p>Une contravention individuelle sans conducteur connu rejoint les dettes
+     * individuelles ; sur un arrêté par chauffeur elle n'a rien à faire là, ce
+     * n'est pas la sienne.</p>
+     */
+    private static List<Dette> parChauffeur(List<Dette> dettes, ArreteCompte arrete, boolean parVehicule) {
+        List<ReglementArrete> equipe = arrete.getReglements().stream()
+                .filter(r -> r.getChauffeurId() != null && montant(r.getTotalCotisations()) > 0)
+                .toList();
+        List<Dette> resultat = new ArrayList<>();
+        for (Dette d : dettes) {
+            if (d.collective && d.type == TypeDocumentCreance.CONTRAVENTION
+                    && arrete.getContraventionsSansChauffeur().contains(d.documentId)) {
+                if (!parVehicule) continue;
+                d.collective = false;
+                d.sansChauffeur = true;
+                resultat.add(d);
+            } else if (d.collective && parVehicule && equipe.size() > 1) {
+                int n = equipe.size();
+                for (int i = 0; i < n; i++) {
+                    Dette part = new Dette();
+                    part.date = d.date;
+                    part.type = d.type;
+                    part.documentId = d.documentId;
+                    part.immatriculation = d.immatriculation;
+                    part.collective = true;
+                    part.chauffeurId = equipe.get(i).getChauffeurId();
+                    part.chauffeurNom = nomChauffeur(part.chauffeurId, equipe.get(i).getChauffeurNom());
+                    part.fraction = "1/" + n;
+                    part.compense = partEgale(d.compense, i, n);
+                    part.reste = partEgale(d.reste, i, n);
+                    resultat.add(part);
+                }
+            } else {
+                resultat.add(d);
+            }
+        }
+        return resultat;
+    }
+
+    /** Part {@code i} sur {@code n}, au franc ; la dernière prend le reste de la division. */
+    private static double partEgale(double total, int i, int n) {
+        double part = Math.floor(total / n);
+        return i < n - 1 ? part : total - part * (n - 1);
+    }
+
     private static final String TITRE_DETTES = "2. Dettes";
 
     /**
      * Un seul tableau, trois groupes : ce qui traînait d'avant la période, puis
      * ce que chaque chauffeur doit en propre, puis ce que l'équipe doit
      * ensemble. Chaque dette n'est que dans un groupe, pour que les sous-totaux
-     * s'additionnent.
+     * s'additionnent. Sans dette collective, son groupe n'apparaît pas.
      *
      * <p>Sur un arrêté par chauffeur, les dettes collectives restent toutes dans
      * leur groupe et hors du total : il ne les règle pas, elles sont rappelées.</p>
@@ -300,7 +355,10 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         groupeDettes(c, precedent == null ? "Antérieures" : "Antérieures : arrêté du "
                 + date(precedent.debutMois()) + " au " + date(precedent.finMois()), anterieures, parVehicule);
         groupeDettes(c, "Individuelles", individuelles, parVehicule);
-        groupeDettes(c, "Collectives", collectives, parVehicule);
+        if (!collectives.isEmpty()) {
+            groupeDettes(c, collectives.get(0).fraction == null ? "Collectives"
+                    : "Collectives : partagées à parts égales", collectives, parVehicule);
+        }
 
         List<Dette> comptees = parVehicule ? dettes : dettes.stream().filter(d -> !d.collective).toList();
         c.saut(INTERLIGNE + 4);
@@ -333,8 +391,10 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         for (Dette d : dettes) {
             sautDettes(c, INTERLIGNE, parVehicule);
             c.texte(REGULAR, 9.5f, MARGE + 4, date(d.date));
-            c.texte(REGULAR, 9.5f, COL_TYPE, libelleDocument(d.type));
-            c.texte(REGULAR, 9.5f, COL_TIERS, parVehicule && d.collective ? "Équipe du véhicule"
+            c.texte(REGULAR, 9.5f, COL_TYPE,
+                    libelleDocument(d.type) + (d.fraction != null ? " " + d.fraction : ""));
+            c.texte(REGULAR, 9.5f, COL_TIERS, d.sansChauffeur ? "Sans chauffeur"
+                    : parVehicule && d.chauffeurId == null ? "Équipe du véhicule"
                     : tronquer(tiers(d.chauffeurNom, d.immatriculation, parVehicule), 26));
             montantsDettes(c, REGULAR, List.of(d));
             c.y -= INTERLIGNE;
@@ -496,8 +556,15 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
             throws IOException {
         List<Part> parts = parts(arrete, dettes);
         if (parts.isEmpty()) return;
-        double resteCollectif = !parVehicule ? 0
-                : dettes.stream().filter(d -> d.collective).mapToDouble(d -> d.reste).sum();
+        // Ce que personne ne porte n'est le reste d'aucun chauffeur : sans ces
+        // lignes, le total ne retomberait pas sur celui des dettes.
+        Map<String, Double> sansPorteur = new LinkedHashMap<>();
+        if (parVehicule) {
+            dettes.stream().filter(d -> d.chauffeurId == null && d.reste > 0)
+                    .forEach(d -> sansPorteur.merge(d.sansChauffeur ? "Sans chauffeur (contraventions)"
+                            : "Équipe (dettes collectives)", d.reste, Double::sum));
+        }
+        double resteSansPorteur = sansPorteur.values().stream().mapToDouble(Double::doubleValue).sum();
         boolean avecCollectives = parts.stream().anyMatch(p -> p.collectives > 0);
         boolean avecAutres = parts.stream().anyMatch(p -> p.autres > 0);
 
@@ -522,15 +589,13 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
             c.saut(INTERLIGNE);
             rangeeDecompte(c, REGULAR, p, avecCollectives, avecAutres);
         }
-        // Ce que l'équipe doit encore n'est le reste de personne : sans cette
-        // ligne, le total ne retomberait pas sur celui des dettes.
-        if (resteCollectif > 0) {
+        for (Map.Entry<String, Double> e : sansPorteur.entrySet()) {
             c.saut(INTERLIGNE);
-            c.texte(REGULAR, 9.5f, MARGE + 4, "Équipe (dettes collectives)");
-            c.texteDroite(BOLD, 9.5f, DROITE - 4, montantFormat.format(resteCollectif));
+            c.texte(REGULAR, 9.5f, MARGE + 4, e.getKey());
+            c.texteDroite(BOLD, 9.5f, DROITE - 4, montantFormat.format(e.getValue()));
             c.y -= INTERLIGNE + 2;
         }
-        if (parts.size() > 1 || resteCollectif > 0) {
+        if (parts.size() > 1 || resteSansPorteur > 0) {
             c.saut(INTERLIGNE + 4);
             c.bande(FOND_TOTAL);
             rangeeDecompte(c, BOLD, new Part("Total de l'arrêté",
@@ -539,12 +604,19 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                     parts.stream().mapToDouble(Part::collectives).sum(),
                     parts.stream().mapToDouble(Part::autres).sum(),
                     parts.stream().mapToDouble(Part::verse).sum(),
-                    parts.stream().mapToDouble(Part::reste).sum() + resteCollectif),
+                    parts.stream().mapToDouble(Part::reste).sum() + resteSansPorteur),
                     avecCollectives, avecAutres);
         }
         c.y -= 2;
         c.couleur(Color.GRAY);
         c.ligne(ITALIQUE, 8.5f, MARGE, "Montants en FCFA. Le reste dû est reporté sur l'arrêté suivant.");
+        double partMin = parts.stream().filter(p -> p.cotisations > 0).mapToDouble(Part::collectives).min().orElse(0);
+        double partMax = parts.stream().mapToDouble(Part::collectives).max().orElse(0);
+        // Un écart de quelques francs vient des arrondis, pas d'un manque.
+        if (partMax - partMin >= 10) {
+            c.ligne(ITALIQUE, 8.5f, MARGE,
+                    "Collectives : quand un chauffeur n'a pas assez de cotisations pour sa part, son collègue complète.");
+        }
         if (avecAutres) {
             c.ligne(ITALIQUE, 8.5f, MARGE,
                     "Autres : dettes de collègues ou du véhicule réglées avec les cotisations de ce chauffeur.");
@@ -563,27 +635,36 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
     private List<Part> parts(ArreteCompte arrete, List<Dette> dettes) {
         Map<Long, Double> regle = new LinkedHashMap<>();
         Map<Long, Double> reste = new LinkedHashMap<>();
+        Map<Long, Double> resteCollectif = new LinkedHashMap<>();
         Map<Long, String> noms = new LinkedHashMap<>();
+        // Sans dette collective, ce qui est consigné comme tel a réglé des
+        // contraventions sans chauffeur : c'est une aide, pas une part.
+        boolean collectif = dettes.stream().anyMatch(d -> d.collective);
         for (Dette d : dettes) {
             if (d.chauffeurId == null) continue;
+            noms.putIfAbsent(d.chauffeurId, d.chauffeurNom);
+            if (d.collective) {
+                resteCollectif.merge(d.chauffeurId, d.reste, Double::sum);
+                continue;
+            }
             regle.merge(d.chauffeurId, d.compense, Double::sum);
             reste.merge(d.chauffeurId, d.reste, Double::sum);
-            noms.putIfAbsent(d.chauffeurId, d.chauffeurNom);
         }
         List<Part> parts = new ArrayList<>();
         for (ReglementArrete r : arrete.getReglements()) {
             Long id = r.getChauffeurId();
-            double collectives = montant(r.getPartDettesCollectives());
+            double collectives = collectif ? montant(r.getPartDettesCollectives()) : 0;
             double horsCollectives = montant(r.getTotalCreancesCompensees()) - collectives;
             double sesDettes = Math.min(horsCollectives, regle.getOrDefault(id, 0.0));
             // Un arrêté ancien n'a pas le détail de ses dettes : son report fait foi.
-            double du = Math.max(reste.getOrDefault(id, 0.0), montant(r.getReliquatReporte()));
+            double du = Math.max(reste.getOrDefault(id, 0.0), montant(r.getReliquatReporte()))
+                    + resteCollectif.getOrDefault(id, 0.0);
             parts.add(new Part(nomChauffeur(id, r.getChauffeurNom()), montant(r.getTotalCotisations()),
                     sesDettes, collectives, horsCollectives - sesDettes, montant(r.getMontantNet()), du));
             noms.remove(id);
         }
         noms.forEach((id, nom) ->
-                parts.add(new Part(nomChauffeur(id, nom), 0, 0, 0, 0, 0, reste.get(id))));
+                parts.add(new Part(nomChauffeur(id, nom), 0, 0, 0, 0, 0, reste.getOrDefault(id, 0.0))));
         return parts;
     }
 
@@ -642,17 +723,21 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         return nom != null ? nom : "Chauffeur #" + id;
     }
 
-    private void notes(Curseur c, boolean parVehicule) throws IOException {
+    private void notes(Curseur c, boolean parVehicule, boolean collectives) throws IOException {
         c.saut(70);
         c.y -= 10;
         c.ligne(REGULAR, 8.5f, MARGE,
                 "Les cotisations sont un dépôt gardé pour le chauffeur : elles règlent d'abord ses dettes, de la plus ancienne à la plus");
         c.ligne(REGULAR, 8.5f, MARGE, "récente, et le surplus lui est versé.");
-        if (parVehicule) {
+        c.ligne(REGULAR, 8.5f, MARGE,
+                "Le montant d'une dette est ce qu'il restait à payer avant l'arrêté.");
+        if (!parVehicule) return;
+        if (collectives) {
             c.ligne(REGULAR, 8.5f, MARGE,
-                    "Les dettes collectives se partagent ensuite à parts égales entre les chauffeurs ; puis les cotisations restantes d'un");
-            c.ligne(REGULAR, 8.5f, MARGE, "chauffeur peuvent régler la dette d'un collègue du véhicule.");
+                    "Les dettes collectives se partagent ensuite à parts égales entre les chauffeurs.");
         }
+        c.ligne(REGULAR, 8.5f, MARGE,
+                "Les cotisations restantes d'un chauffeur peuvent régler la dette d'un collègue du véhicule.");
     }
 
     private String jourLibelle(LocalDate d) {

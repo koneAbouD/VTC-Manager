@@ -117,13 +117,13 @@ class ArreteDecomptePdfRendererTest {
         String texte = texte(renderer.renderDecomptePdf(a));
         assertThat(texte).containsSubsequence("2. Dettes", "Montant Compensé Reste dû",
                 "Antérieures : arrêté du 01/08/2026 au 31/08/2026",
-                // 21 000 réclamés, 2 000 payés avant l'arrêté.
-                "05/07/2026 Recette Jean Kouassi 21 000 15 000 4 000",
+                // 21 000 réclamés, 2 000 payés avant l'arrêté : il restait 19 000 à payer.
+                "05/07/2026 Recette Jean Kouassi 19 000 15 000 4 000",
                 "02/08/2026 Contravention Équipe du véhicule 2 000 0 2 000",
-                "Sous-total 23 000 15 000 6 000",
+                "Sous-total 21 000 15 000 6 000",
                 "Individuelles", "07/09/2026 Contravention Jean Kouassi 10 000 10 000 0",
                 "Collectives", "25/09/2026 Contravention Équipe du véhicule 3 000 0 3 000",
-                "Total des dettes 36 000 25 000 9 000",
+                "Total des dettes 34 000 25 000 9 000",
                 // Le décompte retombe sur les mêmes totaux.
                 "Jean Kouassi 60 000 25 000 35 000 4 000",
                 "Équipe (dettes collectives) 5 000",
@@ -224,6 +224,9 @@ class ArreteDecomptePdfRendererTest {
                 reglement(2, "Awa Traoré", "15000", "10000", "45000")));
 
         assertThat(texte(renderer.renderDecomptePdf(a))).containsSubsequence(
+                "Collectives : partagées à parts égales",
+                "07/09/2026 Contravention 1/2 Jean Kouassi 10 000 10 000 0",
+                "07/09/2026 Contravention 1/2 Awa Traoré 10 000 10 000 0",
                 "Total des dettes 41 000 40 000 1 000",
                 "4. Décompte par chauffeur",
                 "Chauffeur Cotisations – Ses dettes – Collectives – Autres = Versé Reste dû",
@@ -232,6 +235,50 @@ class ArreteDecomptePdfRendererTest {
                 // Sans cotisation, Koffi voit quand même ce qu'il doit encore.
                 "Koffi Yao 0 0 0 0 0 1 000",
                 "Total de l'arrêté 120 000 15 000 20 000 5 000 80 000 1 000");
+    }
+
+    @Test
+    @DisplayName("une dette collective se divise à parts égales, reste dû compris, au franc près")
+    void collectivePartagee() throws Exception {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE, List.of(avecReste(collective(3, 7, "50000"), "5001")));
+        a.setReglements(List.of(reglement(1, "Jean Kouassi", "10000", "10000", "0"),
+                reglement(2, "Awa Traoré", "40000", "40000", "20000")));
+
+        String texte = texte(renderer.renderDecomptePdf(a));
+        assertThat(texte).containsSubsequence(
+                "Contravention 1/2 Jean Kouassi 27 500 25 000 2 500",
+                "Contravention 1/2 Awa Traoré 27 501 25 000 2 501",
+                "Total des dettes 55 001 50 000 5 001",
+                "Jean Kouassi 60 000 0 10 000 0 2 500",
+                "Awa Traoré 60 000 0 40 000 20 000 2 501",
+                "Total de l'arrêté 120 000 0 50 000 20 000 5 001",
+                "son collègue complète");
+        assertThat(texte).doesNotContain("Équipe");
+    }
+
+    @Test
+    @DisplayName("en mode individuel, pas de groupe collectif : la contravention sans chauffeur est individuelle")
+    void contraventionsIndividuelles() throws Exception {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE, List.of(
+                ligne(2, TypeDocumentCreance.CONTRAVENTION, SensArrete.DEBIT, 5, "15000"),
+                avecReste(collective(3, 7, "20000"), "1000")));
+        a.setContraventionsSansChauffeur(java.util.Set.of(3L));
+        a.setReglements(List.of(reglement(1, "Jean Kouassi", "25000", "10000", "35000"),
+                reglement(2, "Awa Traoré", "10000", "10000", "50000")));
+
+        String texte = texte(renderer.renderDecomptePdf(a));
+        assertThat(texte).containsSubsequence("Individuelles",
+                "05/09/2026 Contravention Jean Kouassi 15 000 15 000 0",
+                "07/09/2026 Contravention Sans chauffeur 21 000 20 000 1 000",
+                "Total des dettes 36 000 35 000 1 000",
+                "Chauffeur Cotisations – Ses dettes – Autres = Versé Reste dû",
+                "Jean Kouassi 60 000 15 000 10 000 35 000 0",
+                "Sans chauffeur (contraventions) 1 000",
+                "Total de l'arrêté 120 000 15 000 20 000 85 000 1 000");
+        assertThat(texte.toLowerCase()).doesNotContain("collective");
+
+        a.setPerimetre(PerimetreArrete.CHAUFFEUR);
+        assertThat(texte(renderer.renderDecomptePdf(a))).doesNotContain("07/09/2026 Contravention");
     }
 
     @Test

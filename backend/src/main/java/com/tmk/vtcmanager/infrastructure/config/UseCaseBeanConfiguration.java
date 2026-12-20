@@ -1709,9 +1709,11 @@ public class UseCaseBeanConfiguration {
             CalculerCompteCourantUseCase calculerCompteCourantUseCase,
             VehiculeRepository vehiculeRepository,
             ChauffeurRepository chauffeurRepository,
-            ArreteCompteRepository arreteCompteRepository) {
+            ArreteCompteRepository arreteCompteRepository,
+            ContraventionRepository contraventionRepository) {
         return new GetArreteDecompteUseCase(getArreteUseCase, arreteDocumentRenderer, ligneRecetteRepository,
-                calculerCompteCourantUseCase, vehiculeRepository, chauffeurRepository, arreteCompteRepository);
+                calculerCompteCourantUseCase, vehiculeRepository, chauffeurRepository, arreteCompteRepository,
+                contraventionRepository);
     }
 
     // ----- Partenaires : dettes et échéancier -----

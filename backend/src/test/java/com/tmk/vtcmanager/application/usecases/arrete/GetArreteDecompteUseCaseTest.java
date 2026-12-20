@@ -7,6 +7,8 @@ import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
 import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
+import com.tmk.vtcmanager.application.domain.conditionTravail.ConditionTravail;
+import com.tmk.vtcmanager.application.domain.contravention.Contravention;
 import com.tmk.vtcmanager.application.domain.recette.LigneRecette;
 import com.tmk.vtcmanager.application.domain.recette.LigneRecetteFiltres;
 import com.tmk.vtcmanager.application.domain.recette.StatutLigneRecette;
@@ -15,6 +17,7 @@ import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
 import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
 import com.tmk.vtcmanager.application.ports.persistence.ArreteCompteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
+import com.tmk.vtcmanager.application.ports.persistence.ContraventionRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneRecetteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -49,6 +52,7 @@ class GetArreteDecompteUseCaseTest {
     @Mock private VehiculeRepository vehiculeRepository;
     @Mock private ChauffeurRepository chauffeurRepository;
     @Mock private ArreteCompteRepository arreteCompteRepository;
+    @Mock private ContraventionRepository contraventionRepository;
     @InjectMocks private GetArreteDecompteUseCase useCase;
 
     private static ArreteCompte arrete(PerimetreArrete perimetre) {
@@ -134,6 +138,45 @@ class GetArreteDecompteUseCaseTest {
         useCase.executer(1L);
 
         assertThat(a.getPrecedent()).isSameAs(aout);
+    }
+
+    private void arreteAvecContraventions(ArreteCompte a, boolean collectives) {
+        a.setLignes(List.of(LigneArrete.builder().document(TypeDocumentCreance.CONTRAVENTION).documentId(20L)
+                .vehiculeId(7L).sens(SensArrete.DEBIT).build()));
+        a.setDettesRestantes(List.of(DetteRestanteArrete.builder().document(TypeDocumentCreance.CONTRAVENTION)
+                .documentId(21L).vehiculeId(7L).build()));
+        when(getArreteUseCase.detail(1L)).thenReturn(Optional.of(a));
+        ConditionTravail condition = new ConditionTravail();
+        condition.setNbChauffeurs(2);
+        condition.setContraventionsCollectives(collectives);
+        when(vehiculeRepository.findById(7L))
+                .thenReturn(Optional.of(Vehicule.builder().conditionTravail(condition).build()));
+    }
+
+    @Test
+    @DisplayName("mode individuel : seules les contraventions sans chauffeur quittent les dettes collectives")
+    void contraventionsSansChauffeur() {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE);
+        arreteAvecContraventions(a, false);
+        when(contraventionRepository.findById(20L)).thenReturn(Optional.of(Contravention.builder().build()));
+        // Rattachée : arrêtée comme collective avant le changement de réglage.
+        when(contraventionRepository.findById(21L)).thenReturn(Optional.of(
+                Contravention.builder().chauffeur(Chauffeur.builder().id(3L).build()).build()));
+
+        useCase.executer(1L);
+
+        assertThat(a.getContraventionsSansChauffeur()).containsExactly(20L);
+    }
+
+    @Test
+    @DisplayName("mode collectif : aucune contravention ne quitte les dettes collectives")
+    void contraventionsCollectives() {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE);
+        arreteAvecContraventions(a, true);
+
+        useCase.executer(1L);
+
+        assertThat(a.getContraventionsSansChauffeur()).isEmpty();
     }
 
     private static final LocalDate DEBUT = LocalDate.of(2000, 1, 1);
