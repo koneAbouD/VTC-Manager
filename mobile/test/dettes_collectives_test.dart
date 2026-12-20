@@ -98,6 +98,52 @@ void main() {
         find.text('Verser ${CurrencyFormatter.format(5000)}'), findsOneWidget);
   });
 
+  testWidgets('antérieures, puis collectives, puis individuelles',
+      (tester) async {
+    LigneArrete dette(int id, DateTime date, double montant,
+            {int? chauffeur}) =>
+        LigneArrete(
+            document: chauffeur == null ? 'CONTRAVENTION' : 'RECETTE',
+            documentId: id,
+            chauffeurId: chauffeur,
+            dateDocument: date,
+            montant: 0,
+            restant: montant,
+            montantDu: montant,
+            sens: 'DEBIT');
+    await _ouvrir(
+      tester,
+      const ArreteFormPage(
+          perimetre: 'VEHICULE', perimetreId: 4, libelle: '1234 AB 01'),
+      ArreteCompte(
+        perimetre: 'VEHICULE',
+        perimetreId: 4,
+        periodeDebut: DateTime(2026, 8, 1),
+        periodeFin: DateTime(2026, 8, 31),
+        totalRestitue: 0,
+        lignes: [
+          LigneArrete(
+              document: 'COTISATION',
+              documentId: 1,
+              chauffeurId: 3,
+              dateDocument: DateTime(2026, 8, 4),
+              montant: 10000,
+              sens: 'CREDIT'),
+          dette(100, DateTime(2026, 7, 20), 7000, chauffeur: 3),
+          dette(200, DateTime(2026, 8, 2), 5000, chauffeur: 3),
+          dette(900, DateTime(2026, 8, 6), 4000),
+        ],
+        reglements: [_reglement(3, 'Aya Traoré')],
+      ),
+    );
+
+    // 10 000 − 7 000 de juillet : la contravention passe avant la recette du mois.
+    expect(
+        find.text('dont ${CurrencyFormatter.format(3000)} '
+            'pour sa part des dettes collectives'),
+        findsOneWidget);
+  });
+
   testWidgets('la restitution par chauffeur rappelle les dettes collectives',
       (tester) async {
     await _ouvrir(

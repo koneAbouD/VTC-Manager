@@ -43,6 +43,10 @@ import java.util.stream.Stream;
  * à « cotisations dues − créances incl. cotisations impayées » —, mais elles
  * restent dues dans la balance âgée tant qu'elles ne sont pas soldées.</p>
  *
+ * <p><b>Ordre de règlement.</b> D'abord les dettes antérieures — datées d'avant
+ * le premier mois de cotisations arrêté —, puis les dettes collectives, enfin
+ * les dettes individuelles. Dans chaque temps, la plus ancienne d'abord.</p>
+ *
  * <p><b>Mutualisation par véhicule.</b> Chaque chauffeur éteint d'abord ses
  * propres créances. Sur un arrêté <b>par véhicule</b>, le fonds qui lui reste
  * ensuite éteint les créances que les autres chauffeurs du véhicule n'ont pas
@@ -54,8 +58,8 @@ import java.util.stream.Stream;
  * <p><b>Dettes collectives.</b> Une contravention que la condition de travail
  * met en dette collective — ou qui n'a pas de chauffeur rattaché — est due par
  * le véhicule, pas par un chauffeur. Elle n'entre que dans un arrêté par
- * véhicule, une fois les dettes propres de chacun éteintes : elle se partage
- * alors à parts égales entre les dépôts restants, et ce qu'un dépôt ne peut pas
+ * véhicule, et se partage à parts égales entre les dépôts encore disponibles à
+ * son tour de règlement : ce qu'un dépôt ne peut pas
  * couvrir de sa part passe aux autres. Sa ligne d'arrêté ne porte aucun
  * chauffeur, et ce qu'il en reste n'est le reliquat de personne. Un arrêté par
  * chauffeur ne la règle pas, mais la rappelle parmi les dettes restantes.</p>
@@ -120,19 +124,25 @@ public class CalculerCompteCourantUseCase {
             brouillons.add(new Brouillon(chauffeurId, cotisations, creances));
         }
 
-        // 1. Chacun éteint d'abord ses propres créances : son dépôt lui revient
-        //    en priorité, et un chauffeur à jour ne finance rien tant qu'il doit.
+        LocalDate debutArrete = debutDuFonds(brouillons, debut);
+        List<CreanceOuverte> collectives = perimetre != PerimetreArrete.VEHICULE ? List.of()
+                : dettesDuVehicule(perimetreId).stream()
+                        .map(c -> new CreanceOuverte(c, selection.creanceIncluse(c)))
+                        .filter(c -> c.retenue)
+                        .sorted(PAR_ANTERIORITE)
+                        .toList();
+
+        // 1. Les dettes antérieures : chacun les siennes, puis celles de l'équipe.
+        brouillons.forEach(b -> imputer(b, b.creances.stream().filter(c -> avant(c, debutArrete)).toList()));
+        collectives.stream().filter(c -> avant(c, debutArrete)).forEach(c -> partager(brouillons, c));
+        // 2. Les autres dettes collectives, que l'équipe doit à parts égales.
+        collectives.stream().filter(c -> !avant(c, debutArrete)).forEach(c -> partager(brouillons, c));
+        // 3. Les dettes individuelles : chacun les siennes (les antérieures
+        //    encore ouvertes ont déjà épuisé le fonds de leur débiteur).
         brouillons.forEach(b -> imputer(b, b.creances));
 
         if (perimetre == PerimetreArrete.VEHICULE) {
-            // 2. Les dettes collectives, que l'équipe doit à parts égales.
-            dettesDuVehicule(perimetreId).stream()
-                    .map(c -> new CreanceOuverte(c, selection.creanceIncluse(c)))
-                    .filter(c -> c.retenue)
-                    .sorted(PAR_ANTERIORITE)
-                    .forEach(c -> partager(brouillons, c));
-
-            // 3. Ce qui reste disponible passe aux créances encore ouvertes des
+            // 4. Ce qui reste disponible passe aux créances encore ouvertes des
             //    autres chauffeurs du véhicule, dans l'ordre d'antériorité — la
             //    plus vieille dette d'abord, peu importe qui la porte.
             List<CreanceOuverte> dettesChauffeurs = brouillons.stream()
@@ -454,6 +464,20 @@ public class CalculerCompteCourantUseCase {
             b.disponible = b.disponible.subtract(part);
             dette.reste = dette.reste.subtract(part);
         }
+    }
+
+    /**
+     * Premier jour du premier mois de cotisations : ce que l'arrêté enregistré
+     * portera comme début (voir {@link #debutEffectif}). La période demandée ne
+     * convient pas — « tout le fonds » remonte à un siècle, et aucune dette n'y
+     * serait antérieure.
+     */
+    private static LocalDate debutDuFonds(List<Brouillon> brouillons, LocalDate demande) {
+        return brouillons.stream()
+                .flatMap(b -> b.cotisations.stream())
+                .map(LigneCotisation::getDateCotisation)
+                .filter(Objects::nonNull)
+                .min(LocalDate::compareTo).orElse(demande).withDayOfMonth(1);
     }
 
     /** Fige un brouillon en décompte : les totaux se lisent sur l'état final des créances. */

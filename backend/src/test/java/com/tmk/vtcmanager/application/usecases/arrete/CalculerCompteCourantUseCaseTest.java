@@ -585,7 +585,7 @@ class CalculerCompteCourantUseCaseTest {
     // ── Dettes du véhicule ──────────────────────────────────────────────────
 
     @Test
-    @DisplayName("Le fonds commun paie la contravention du véhicule, après les dettes propres")
+    @DisplayName("Le fonds commun paie la contravention du véhicule et les dettes propres")
     void vehicule_dette_du_vehicule_payee_par_le_fonds_commun() {
         // La contravention non rattachée est la plus ancienne ; Aya solde
         // d'abord sa propre recette, puis le reste de son dépôt passe au véhicule.
@@ -694,6 +694,26 @@ class CalculerCompteCourantUseCaseTest {
 
         assertThat(decompteDe(decomptes, CHAUFFEUR).partDettesCollectives()).isEqualByComparingTo("3000");
         assertThat(decompteDe(decomptes, AUTRE).getReliquat()).isEqualByComparingTo("2000");
+    }
+
+    @Test
+    @DisplayName("Les dettes antérieures d'abord, puis les collectives, enfin les individuelles")
+    void ordre_de_reglement() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
+        creancesDuVehicule(
+                creanceDe(CHAUFFEUR, 100L, 3_000, DEBUT.minusDays(10)),
+                // Plus ancienne que la contravention, mais individuelle du mois : servie après.
+                creanceDe(CHAUFFEUR, 200L, 5_000, DEBUT.plusDays(1)),
+                detteDuVehicule(900L, 4_000, DEBUT.plusDays(5)),
+                detteDuVehicule(901L, 1_000, DEBUT.minusDays(2)));
+
+        // Période ouverte très large : l'antériorité se juge sur le mois des cotisations.
+        List<DecompteBeneficiaire> decomptes = useCase.calculer(
+                PerimetreArrete.VEHICULE, VEHICULE, LocalDate.of(2000, 1, 1), FIN);
+
+        assertThat(decompteDe(decomptes, CHAUFFEUR).getAllocations())
+                .extracting(a -> a.getCreance().getDocumentId(), a -> a.getMontant().intValue())
+                .containsExactly(tuple(100L, 3_000), tuple(901L, 1_000), tuple(900L, 4_000), tuple(200L, 2_000));
     }
 
     @Test

@@ -93,7 +93,7 @@ class ArreteDecomptePdfRendererTest {
     }
 
     @Test
-    @DisplayName("les dettes sont classées en antérieures, individuelles et collectives, dans un seul tableau")
+    @DisplayName("les dettes sont classées en antérieures, collectives et individuelles, dans un seul tableau")
     void dettesClassees() throws Exception {
         LigneArrete ancienne = avecReste(ligne(2, TypeDocumentCreance.RECETTE, SensArrete.DEBIT, 5, "15000"), "4000");
         ancienne.setDateDocument(LocalDate.of(2026, 7, 5));
@@ -119,15 +119,16 @@ class ArreteDecomptePdfRendererTest {
                 "Antérieures : arrêté du 01/08/2026 au 31/08/2026",
                 // 21 000 réclamés, 2 000 payés avant l'arrêté : il restait 19 000 à payer.
                 "05/07/2026 Recette Jean Kouassi 19 000 15 000 4 000",
-                "02/08/2026 Contravention Équipe du véhicule 2 000 0 2 000",
+                "02/08/2026 Contravention Dette collective 2 000 0 2 000",
                 "Sous-total 21 000 15 000 6 000",
+                "Collectives", "25/09/2026 Contravention 3 000 0 3 000",
                 "Individuelles", "07/09/2026 Contravention Jean Kouassi 10 000 10 000 0",
-                "Collectives", "25/09/2026 Contravention Équipe du véhicule 3 000 0 3 000",
                 "Total des dettes 34 000 25 000 9 000",
                 // Le décompte retombe sur les mêmes totaux.
-                "Jean Kouassi 60 000 25 000 35 000 4 000",
+                "Cotisations – Antérieures – Individuelles = Versé Reste dû",
+                "Jean Kouassi 60 000 15 000 10 000 35 000 4 000",
                 "Équipe (dettes collectives) 5 000",
-                "Total de l'arrêté 60 000 25 000 35 000 9 000");
+                "Total de l'arrêté 60 000 15 000 10 000 35 000 9 000");
         assertThat(texte.split("05/07/2026 Recette", -1)).hasSize(2);
     }
 
@@ -139,7 +140,7 @@ class ArreteDecomptePdfRendererTest {
 
         String texte = texte(renderer.renderDecomptePdf(a));
         assertThat(texte).containsSubsequence("1. Cotisations", "2. Dettes", "4. Décompte",
-                "Chauffeur Cotisations – Ses dettes = Versé Reste dû",
+                "Chauffeur Cotisations – Individuelles = Versé Reste dû",
                 "Jean Kouassi 60 000 25 000 35 000 4 000");
         assertThat(texte).doesNotContain("Total de l'arrêté", "– Collectives", "– Autres");
 
@@ -224,21 +225,19 @@ class ArreteDecomptePdfRendererTest {
                 reglement(2, "Awa Traoré", "15000", "10000", "45000")));
 
         assertThat(texte(renderer.renderDecomptePdf(a))).containsSubsequence(
-                "Collectives : partagées à parts égales",
-                "07/09/2026 Contravention 1/2 Jean Kouassi 10 000 10 000 0",
-                "07/09/2026 Contravention 1/2 Awa Traoré 10 000 10 000 0",
+                "Collectives", "07/09/2026 Contravention 20 000 20 000 0",
                 "Total des dettes 41 000 40 000 1 000",
                 "4. Décompte par chauffeur",
-                "Chauffeur Cotisations – Ses dettes – Collectives – Autres = Versé Reste dû",
-                "Jean Kouassi 60 000 15 000 10 000 0 35 000 0",
-                "Awa Traoré 60 000 0 10 000 5 000 45 000 0",
+                "Chauffeur Cotisations – Collectives – Individuelles – Autres = Versé Reste dû",
+                "Jean Kouassi 60 000 10 000 15 000 0 35 000 0",
+                "Awa Traoré 60 000 10 000 0 5 000 45 000 0",
                 // Sans cotisation, Koffi voit quand même ce qu'il doit encore.
                 "Koffi Yao 0 0 0 0 0 1 000",
-                "Total de l'arrêté 120 000 15 000 20 000 5 000 80 000 1 000");
+                "Total de l'arrêté 120 000 20 000 15 000 5 000 80 000 1 000");
     }
 
     @Test
-    @DisplayName("une dette collective se divise à parts égales, reste dû compris, au franc près")
+    @DisplayName("une dette collective tient sur une ligne ; ce qu'il en reste se divise entre les chauffeurs")
     void collectivePartagee() throws Exception {
         ArreteCompte a = arrete(PerimetreArrete.VEHICULE, List.of(avecReste(collective(3, 7, "50000"), "5001")));
         a.setReglements(List.of(reglement(1, "Jean Kouassi", "10000", "10000", "0"),
@@ -246,14 +245,40 @@ class ArreteDecomptePdfRendererTest {
 
         String texte = texte(renderer.renderDecomptePdf(a));
         assertThat(texte).containsSubsequence(
-                "Contravention 1/2 Jean Kouassi 27 500 25 000 2 500",
-                "Contravention 1/2 Awa Traoré 27 501 25 000 2 501",
+                "07/09/2026 Contravention 55 001 50 000 5 001",
                 "Total des dettes 55 001 50 000 5 001",
-                "Jean Kouassi 60 000 0 10 000 0 2 500",
-                "Awa Traoré 60 000 0 40 000 20 000 2 501",
-                "Total de l'arrêté 120 000 0 50 000 20 000 5 001",
-                "son collègue complète");
-        assertThat(texte).doesNotContain("Équipe");
+                "Jean Kouassi 60 000 25 000 -15 000 0 2 500",
+                "Awa Traoré 60 000 25 000 15 000 20 000 2 501",
+                "Total de l'arrêté 120 000 50 000 0 20 000 5 001",
+                "l'aide reçue d'un collègue");
+        assertThat(texte).doesNotContain("Équipe", "1/2");
+    }
+
+    @Test
+    @DisplayName("le décompte retire les antérieures, les collectives puis les individuelles, sur une page A4")
+    void decompteDansLOrdre() throws Exception {
+        LigneArrete ancienneCollective = collective(3, 7, "4000");
+        ancienneCollective.setDateDocument(LocalDate.of(2026, 8, 7));
+        LigneArrete ancienne = ligne(2, TypeDocumentCreance.RECETTE, SensArrete.DEBIT, 5, "59000");
+        ancienne.setDateDocument(LocalDate.of(2026, 8, 5));
+        LigneArrete deKoffi = ligne(6, TypeDocumentCreance.RECETTE, SensArrete.DEBIT, 8, "5000");
+        deKoffi.setChauffeurId(3L);
+        deKoffi.setChauffeurNom("Koffi Yao");
+        LigneArrete dAwa = ligne(7, TypeDocumentCreance.PENALITE, SensArrete.DEBIT, 9, "2000");
+        dAwa.setChauffeurId(2L);
+        dAwa.setChauffeurNom("Awa Traoré");
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE,
+                List.of(ancienne, ancienneCollective, collective(4, 10, "6000"), deKoffi, dAwa));
+        // Il reste 1 000 à Jean après sa vieille recette : Awa complète l'ancienne contravention.
+        a.setReglements(List.of(reglement(1, "Jean Kouassi", "60000", "1000", "0"),
+                reglement(2, "Awa Traoré", "16000", "9000", "44000")));
+
+        assertThat(texte(renderer.renderDecomptePdf(a))).containsSubsequence(
+                "Antérieures", "Dette collective", "Collectives", "Individuelles",
+                "Cotisations – Antérieures – Collectives – Individuelles – Autres = Versé Reste dû",
+                "Jean Kouassi 60 000 61 000 3 000 0 -4 000 0 0",
+                "Awa Traoré 60 000 2 000 3 000 2 000 9 000 44 000 0",
+                "Total de l'arrêté 120 000 63 000 6 000 2 000 5 000 44 000 0");
     }
 
     @Test
@@ -271,7 +296,7 @@ class ArreteDecomptePdfRendererTest {
                 "05/09/2026 Contravention Jean Kouassi 15 000 15 000 0",
                 "07/09/2026 Contravention Sans chauffeur 21 000 20 000 1 000",
                 "Total des dettes 36 000 35 000 1 000",
-                "Chauffeur Cotisations – Ses dettes – Autres = Versé Reste dû",
+                "Chauffeur Cotisations – Individuelles – Autres = Versé Reste dû",
                 "Jean Kouassi 60 000 15 000 10 000 35 000 0",
                 "Sans chauffeur (contraventions) 1 000",
                 "Total de l'arrêté 120 000 15 000 20 000 85 000 1 000");

@@ -182,14 +182,26 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
     return parJour != 0 ? parJour : a.documentId.compareTo(b.documentId);
   }
 
+  /// Premier jour du premier mois de cotisations cochées. Le mois choisi ne
+  /// suffit pas : sur « tout le fonds », aucune dette ne serait antérieure.
+  DateTime _debutDuFonds(List<_GroupeBeneficiaire> groupes) {
+    final dates = [
+      for (final g in groupes)
+        for (final l in g.cotisations.where(_cotChoisie)) l.dateDocument
+    ].nonNulls;
+    if (dates.isEmpty) return _debut;
+    final premiere = dates.reduce((a, b) => a.isBefore(b) ? a : b);
+    return DateTime(premiere.year, premiere.month, 1);
+  }
+
   /// Refait localement l'allocation du serveur, pour que cocher une case
   /// réponde tout de suite. Le serveur reste l'autorité : ce calcul ne décide
   /// de rien, il annonce.
   ///
-  /// Trois temps, comme lui : chacun éteint d'abord ses propres créances, puis —
-  /// sur un arrêté par véhicule seulement — les dettes collectives se partagent
-  /// à parts égales, et ce qui reste passe aux dettes des autres chauffeurs du
-  /// véhicule, par antériorité. Reproduire un simple
+  /// Même ordre que lui : les dettes antérieures au premier mois de cotisations
+  /// retenu, puis les dettes collectives, puis les individuelles. Les collectives
+  /// — sur un arrêté par véhicule seulement — se partagent à parts égales, et ce
+  /// qui reste à la fin passe aux dettes des autres chauffeurs du véhicule. Reproduire un simple
   /// min(fonds, créances) par chauffeur afficherait un net que l'arrêté ne
   /// verserait pas.
   _Decompte _calculer() {
@@ -253,17 +265,23 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
       }
     }
 
+    final debut = _debutDuFonds(groupes);
+    bool anterieure(LigneArrete l) => l.dateDocument?.isBefore(debut) ?? false;
+    final collectives = [
+      if (widget.perimetre == 'VEHICULE')
+        for (final g in groupes)
+          if (g.estCollectif) ...g.creances.where(_creChoisie)
+    ]..sort(_parAnteriorite);
+
+    for (final g in groupes) {
+      imputer(g, g.creances.where(anterieure).toList());
+    }
+    collectives.where(anterieure).forEach(partager);
+    collectives.where((l) => !anterieure(l)).forEach(partager);
     for (final g in groupes) {
       imputer(g, g.creances);
     }
     if (widget.perimetre == 'VEHICULE') {
-      final collectives = [
-        for (final g in groupes)
-          if (g.estCollectif) ...g.creances
-      ]..sort(_parAnteriorite);
-      for (final l in collectives.where(_creChoisie)) {
-        partager(l);
-      }
       final desChauffeurs = [
         for (final g in groupes)
           if (!g.estCollectif) ...g.creances
@@ -711,10 +729,10 @@ class _SyntheseCard extends StatelessWidget {
                 aide: 'repris par cet arrêté'),
           _ligne('Cotisations sélectionnées', fonds, AppColors.dark),
           if (collectif > 0) ...[
-            _ligne('− Dettes individuelles', compense - collectif,
-                Colors.orange.shade900),
             _ligne('− Dettes collectives', collectif, Colors.orange.shade900,
                 aide: 'partagées entre les chauffeurs'),
+            _ligne('− Dettes individuelles', compense - collectif,
+                Colors.orange.shade900),
           ] else
             _ligne('− Dettes réglées avec ces cotisations', compense,
                 Colors.orange.shade900),
@@ -831,7 +849,7 @@ class _GroupeCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
               child: Text(
                   'Dues par l\'équipe du véhicule : partagées à parts égales, '
-                  'après les dettes de chaque chauffeur',
+                  'après les dettes antérieures et avant les individuelles',
                   style: TextStyle(fontSize: 11, color: AppColors.hint)),
             ),
           if (groupe.estCollectif)
