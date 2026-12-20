@@ -11,6 +11,8 @@ import com.tmk.vtcmanager.application.domain.recette.LigneRecetteFiltres;
 import com.tmk.vtcmanager.application.domain.recette.StatutLigneRecette;
 import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
 import com.tmk.vtcmanager.application.ports.document.ArreteDocumentRenderer;
+import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
+import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneRecetteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -36,11 +39,12 @@ public class GetArreteDecompteUseCase {
     private final LigneRecetteRepository ligneRecetteRepository;
     private final CalculerCompteCourantUseCase calculerCompteCourantUseCase;
     private final VehiculeRepository vehiculeRepository;
+    private final ChauffeurRepository chauffeurRepository;
 
     public byte[] executer(Long arreteId) {
         ArreteCompte arrete = getArreteUseCase.detail(arreteId)
                 .orElseThrow(() -> new IllegalArgumentException("Arrêté introuvable : " + arreteId));
-        return arreteDocumentRenderer.renderDecomptePdf(arrete, recettesAnnulees(arrete));
+        return rendre(arrete);
     }
 
     /**
@@ -65,7 +69,7 @@ public class GetArreteDecompteUseCase {
             throw new IllegalArgumentException("Sélectionnez au moins une cotisation pour éditer le décompte.");
         }
         nommer(arrete);
-        return arreteDocumentRenderer.renderDecomptePdf(arrete, recettesAnnulees(arrete));
+        return rendre(arrete);
     }
 
     /**
@@ -91,6 +95,37 @@ public class GetArreteDecompteUseCase {
                         .filter(Objects::nonNull)
                         .findFirst()
                         .orElse(null));
+    }
+
+    private byte[] rendre(ArreteCompte arrete) {
+        List<LigneRecette> annulees = recettesAnnulees(arrete);
+        abregerNoms(arrete, annulees);
+        return arreteDocumentRenderer.renderDecomptePdf(arrete, annulees);
+    }
+
+    /**
+     * Les colonnes du document sont étroites : le chauffeur y figure partout
+     * par son nom et son premier prénom, plutôt que par un nom complet coupé.
+     * Un chauffeur introuvable garde le nom déjà porté par la ligne.
+     */
+    private void abregerNoms(ArreteCompte arrete, List<LigneRecette> annulees) {
+        Map<Long, Optional<String>> noms = new HashMap<>();
+        Function<Long, Optional<String>> nom = id -> id == null ? Optional.empty()
+                : noms.computeIfAbsent(id, k -> chauffeurRepository.findById(k)
+                        .map(Chauffeur::nomEtPremierPrenom)
+                        .filter(n -> !n.isEmpty()));
+        for (LigneArrete l : arrete.getLignes()) {
+            nom.apply(l.getChauffeurId()).ifPresent(l::setChauffeurNom);
+        }
+        for (DetteRestanteArrete d : arrete.getDettesRestantes()) {
+            nom.apply(d.getChauffeurId()).ifPresent(d::setChauffeurNom);
+        }
+        for (ReglementArrete r : arrete.getReglements()) {
+            nom.apply(r.getChauffeurId()).ifPresent(r::setChauffeurNom);
+        }
+        for (LigneRecette r : annulees) {
+            nom.apply(r.getChauffeurId()).ifPresent(r::setChauffeurNom);
+        }
     }
 
     /**

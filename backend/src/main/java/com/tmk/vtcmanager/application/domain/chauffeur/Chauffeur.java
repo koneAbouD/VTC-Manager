@@ -60,6 +60,15 @@ public class Chauffeur {
         return (prenom == null ? "" : prenom) + " " + (nom == null ? "" : nom);
     }
 
+    /**
+     * Nom puis premier prénom, pour les colonnes étroites : « Kouassi Jean ».
+     * Un prénom composé (« Jean-Baptiste ») compte pour un seul.
+     */
+    public String nomEtPremierPrenom() {
+        String premier = prenom == null ? "" : prenom.trim().split("\\s+")[0];
+        return ((nom == null ? "" : nom.trim()) + " " + premier).trim();
+    }
+
     public void assignVehicule(Vehicule vehicule) {
         this.vehicule = vehicule;
     }

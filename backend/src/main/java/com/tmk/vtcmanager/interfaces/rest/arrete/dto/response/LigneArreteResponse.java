@@ -18,7 +18,7 @@ public record LigneArreteResponse(
         BigDecimal montant,
         /** Restant dû du document, hors part compensée ici. Null sur un arrêté enregistré. */
         BigDecimal restant,
-        /** Montant d'origine du document (recette attendue, amende). Null sur un arrêté enregistré. */
+        /** Montant d'origine du document (recette attendue, amende). Null pour une cotisation enregistrée. */
         BigDecimal montantDu,
         /** Reste dû sur la créance après cet arrêté. Null pour une cotisation ou un arrêté ancien. */
         BigDecimal resteApres,

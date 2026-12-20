@@ -12,6 +12,8 @@ import com.tmk.vtcmanager.application.domain.recette.LigneRecetteFiltres;
 import com.tmk.vtcmanager.application.domain.recette.StatutLigneRecette;
 import com.tmk.vtcmanager.application.ports.document.ArreteDocumentRenderer;
 import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
+import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
+import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneRecetteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +46,7 @@ class GetArreteDecompteUseCaseTest {
     @Mock private LigneRecetteRepository ligneRecetteRepository;
     @Mock private CalculerCompteCourantUseCase calculerCompteCourantUseCase;
     @Mock private VehiculeRepository vehiculeRepository;
+    @Mock private ChauffeurRepository chauffeurRepository;
     @InjectMocks private GetArreteDecompteUseCase useCase;
 
     private static ArreteCompte arrete(PerimetreArrete perimetre) {
@@ -85,6 +88,36 @@ class GetArreteDecompteUseCaseTest {
         verify(ligneRecetteRepository).findByCriteres(filtres.capture());
         assertThat(filtres.getValue().getChauffeurId()).isEqualTo(7L);
         assertThat(filtres.getValue().getVehiculeId()).isNull();
+    }
+
+    @Test
+    @DisplayName("tous les tableaux nomment le chauffeur par son nom et son premier prénom")
+    void nomsAbreges() {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE);
+        a.setLignes(List.of(
+                LigneArrete.builder().sens(SensArrete.CREDIT).chauffeurId(3L).chauffeurNom("Jean-Baptiste Marie Kouassi").build(),
+                LigneArrete.builder().sens(SensArrete.DEBIT).chauffeurId(3L).chauffeurNom("Jean-Baptiste Marie Kouassi").build(),
+                LigneArrete.builder().sens(SensArrete.DEBIT).build()));
+        a.setDettesRestantes(List.of(
+                DetteRestanteArrete.builder().chauffeurId(3L).build(),
+                DetteRestanteArrete.builder().chauffeurId(4L).chauffeurNom("Awa Traoré").build()));
+        when(getArreteUseCase.detail(1L)).thenReturn(Optional.of(a));
+        when(chauffeurRepository.findById(3L)).thenReturn(Optional.of(
+                Chauffeur.builder().nom("Kouassi").prenom("Jean-Baptiste Marie").build()));
+        when(chauffeurRepository.findById(4L)).thenReturn(Optional.empty());
+
+        LigneRecette annulee = LigneRecette.builder().chauffeurId(3L).chauffeurNom("Jean-Baptiste Marie Kouassi")
+                .dateRecette(LocalDate.of(2026, 9, 3)).build();
+        when(ligneRecetteRepository.findByCriteres(any())).thenReturn(List.of(annulee));
+
+        useCase.executer(1L);
+
+        assertThat(annulee.getChauffeurNom()).isEqualTo("Kouassi Jean-Baptiste");
+
+        assertThat(a.getLignes()).extracting(LigneArrete::getChauffeurNom)
+                .containsExactly("Kouassi Jean-Baptiste", "Kouassi Jean-Baptiste", null);
+        assertThat(a.getDettesRestantes()).extracting(DetteRestanteArrete::getChauffeurNom)
+                .containsExactly("Kouassi Jean-Baptiste", "Awa Traoré");
     }
 
     private static final LocalDate DEBUT = LocalDate.of(2000, 1, 1);

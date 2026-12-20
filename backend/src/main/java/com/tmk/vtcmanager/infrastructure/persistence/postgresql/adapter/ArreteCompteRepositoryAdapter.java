@@ -78,6 +78,7 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
             .operationId(rs.getObject("operation_id", Long.class))
             .immatriculation(rs.getString("immatriculation"))
             .chauffeurNom(rs.getString("chauffeur_nom"))
+            .montantDu(rs.getBigDecimal("montant_du"))
             .resteApres(rs.getBigDecimal("reste_apres"))
             .dateDocument(rs.getDate("date_document") != null
                     ? rs.getDate("date_document").toLocalDate() : null)
@@ -214,7 +215,8 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
                        NULLIF(TRIM(CONCAT(ch.prenom, ' ', ch.nom)), '') AS chauffeur_nom,
                        COALESCE(lc.date_cotisation, lr.date_recette,
                                 lp.date_faute, lp.date_generation,
-                                ct.date_infraction) AS date_document
+                                ct.date_infraction) AS date_document,
+                       COALESCE(lr.montant_attendu, lp.montant, ct.montant) AS montant_du
                 FROM lignes_arrete la
                 LEFT JOIN vehicules v ON v.id = la.vehicule_id
                 LEFT JOIN chauffeurs ch ON ch.id = la.chauffeur_id

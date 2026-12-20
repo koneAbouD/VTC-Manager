@@ -279,6 +279,7 @@ public class CalculerCompteCourantUseCase {
                     .vehiculeId(creance.getVehiculeId())
                     .dateDocument(creance.getDateReference())
                     .montant(alloc.getMontant())
+                    .montantDu(creance.getMontantDu())
                     .resteApres(creance.getRestant().subtract(alloc.getMontant()).max(BigDecimal.ZERO))
                     .sens(SensArrete.DEBIT)
                     .build());
