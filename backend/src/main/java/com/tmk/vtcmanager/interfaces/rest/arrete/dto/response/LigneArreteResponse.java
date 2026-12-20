@@ -11,6 +11,7 @@ public record LigneArreteResponse(
         TypeDocumentCreance document,
         Long documentId,
         Long chauffeurId,
+        String chauffeurNom,
         Long vehiculeId,
         String immatriculation,
         /** Jour couvert par le document (recette, cotisation, faute, infraction). */

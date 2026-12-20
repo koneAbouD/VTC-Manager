@@ -209,6 +209,30 @@ class GetArreteDecompteUseCaseTest {
     }
 
     @Test
+    @DisplayName("écran de saisie : l'aperçu porte les mêmes noms et recettes annulées que le PDF, sans PDF")
+    void apercuEcran() {
+        ArreteCompte apercu = arrete(PerimetreArrete.VEHICULE);
+        apercu.setLignes(List.of(LigneArrete.builder().document(TypeDocumentCreance.COTISATION)
+                .chauffeurId(3L).vehiculeId(7L).sens(SensArrete.CREDIT).build()));
+        when(calculerCompteCourantUseCase.construireApercu(PerimetreArrete.VEHICULE, 7L, DEBUT, FIN))
+                .thenReturn(apercu);
+        when(vehiculeRepository.findById(7L))
+                .thenReturn(Optional.of(Vehicule.builder().immatriculation("1234-AB-01").build()));
+        when(chauffeurRepository.findById(3L)).thenReturn(Optional.of(
+                Chauffeur.builder().nom("Kouassi").prenom("Jean-Baptiste Marie").build()));
+        LigneRecette annulee = LigneRecette.builder().dateRecette(LocalDate.of(2026, 9, 3)).build();
+        when(ligneRecetteRepository.findByCriteres(any())).thenReturn(List.of(annulee));
+
+        GetArreteDecompteUseCase.Decompte decompte =
+                useCase.apercuEcran(PerimetreArrete.VEHICULE, 7L, DEBUT, FIN);
+
+        assertThat(decompte.recettesAnnulees()).containsExactly(annulee);
+        assertThat(decompte.arrete().getPerimetreLibelle()).isEqualTo("1234-AB-01");
+        assertThat(decompte.arrete().getLignes().get(0).getChauffeurNom()).isEqualTo("Kouassi Jean-Baptiste");
+        verify(renderer, never()).renderDecomptePdf(any(), any());
+    }
+
+    @Test
     @DisplayName("aperçu sans cotisation cochée : refusé, aucun PDF")
     void apercuSansCotisation() {
         SelectionArrete selection = new SelectionArrete(Set.of(), null);

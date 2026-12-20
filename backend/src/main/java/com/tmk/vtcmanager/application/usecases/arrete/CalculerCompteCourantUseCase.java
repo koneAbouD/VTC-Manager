@@ -47,6 +47,10 @@ import java.util.stream.Stream;
  * le premier mois de cotisations arrêté —, puis les dettes collectives, enfin
  * les dettes individuelles. Dans chaque temps, la plus ancienne d'abord.</p>
  *
+ * <p><b>Dettes postérieures.</b> Une dette datée d'après la fin de l'arrêté —
+ * le dernier jour du dernier mois de cotisations retenu — n'y entre pas : ni
+ * réglée, ni reportée, ni affichée. Elle relève de l'arrêté suivant.</p>
+ *
  * <p><b>Mutualisation par véhicule.</b> Chaque chauffeur éteint d'abord ses
  * propres créances. Sur un arrêté <b>par véhicule</b>, le fonds qui lui reste
  * ensuite éteint les créances que les autres chauffeurs du véhicule n'ont pas
@@ -98,20 +102,25 @@ public class CalculerCompteCourantUseCase {
      * créances retenues sont compensables (arrêté partiel).
      *
      * <p><b>La période ne borne que le fonds.</b> Les créances ouvertes sont prises
-     * toutes périodes confondues : un dépôt doit pouvoir éteindre une dette plus
-     * ancienne que lui, et la compensation se fait par antériorité. C'est aux
-     * écrans de dire lesquelles sortent de la période demandée.</p>
+     * aussi loin qu'elles remontent : un dépôt doit pouvoir éteindre une dette
+     * plus ancienne que lui. Celles d'après la fin de l'arrêté n'y entrent pas.</p>
      */
     public List<DecompteBeneficiaire> calculer(PerimetreArrete perimetre, Long perimetreId,
                                                LocalDate debut, LocalDate fin,
                                                SelectionArrete selection) {
         Long vehiculeId = perimetre == PerimetreArrete.VEHICULE ? perimetreId : null;
 
-        List<Brouillon> brouillons = new ArrayList<>();
+        Map<Long, List<LigneCotisation>> fonds = new LinkedHashMap<>();
         for (Long chauffeurId : resoudreBeneficiaires(perimetre, perimetreId, debut, fin)) {
-            List<LigneCotisation> cotisations = cotisationsFonds(chauffeurId, vehiculeId, debut, fin).stream()
+            fonds.put(chauffeurId, cotisationsFonds(chauffeurId, vehiculeId, debut, fin).stream()
                     .filter(selection::cotisationIncluse)
-                    .toList();
+                    .toList());
+        }
+        LocalDate debutArrete = premierJour(fonds.values().stream().flatMap(List::stream), debut);
+        LocalDate finArrete = dernierJour(fonds.values().stream().flatMap(List::stream), fin);
+
+        List<Brouillon> brouillons = new ArrayList<>();
+        fonds.forEach((chauffeurId, cotisations) -> {
             // Toutes les créances ouvertes, y compris celles que la sélection
             // écarte : le reliquat se mesure sur ce que le chauffeur doit
             // vraiment. N'en garder que les cochées ferait déclarer à l'arrêté —
@@ -119,14 +128,15 @@ public class CalculerCompteCourantUseCase {
             // qu'il suffit d'en décocher une pour qu'elle cesse d'exister sur le
             // papier.
             List<CreanceOuverte> creances = creancesOuvertes(chauffeurId, vehiculeId).stream()
+                    .filter(c -> !apres(c, finArrete))
                     .map(c -> new CreanceOuverte(c, selection.creanceIncluse(c)))
                     .toList();
             brouillons.add(new Brouillon(chauffeurId, cotisations, creances));
-        }
+        });
 
-        LocalDate debutArrete = debutDuFonds(brouillons, debut);
         List<CreanceOuverte> collectives = perimetre != PerimetreArrete.VEHICULE ? List.of()
                 : dettesDuVehicule(perimetreId).stream()
+                        .filter(c -> !apres(c, finArrete))
                         .map(c -> new CreanceOuverte(c, selection.creanceIncluse(c)))
                         .filter(c -> c.retenue)
                         .sorted(PAR_ANTERIORITE)
@@ -153,7 +163,7 @@ public class CalculerCompteCourantUseCase {
         }
 
         return brouillons.stream()
-                .map(b -> figer(b, debut, fin))
+                .map(b -> figer(b, debut))
                 .filter(DecompteBeneficiaire::estNonVide)
                 .toList();
     }
@@ -221,7 +231,9 @@ public class CalculerCompteCourantUseCase {
         // Les dettes collectives, sans débiteur : l'écran les présente à part
         // et laisse l'utilisateur décider s'il les fait payer au fonds commun.
         if (perimetre == PerimetreArrete.VEHICULE) {
+            LocalDate finArrete = finEffective(decomptes, fin);
             for (LigneCreance c : dettesDuVehicule(perimetreId)) {
+                if (apres(c, finArrete)) continue;
                 lignes.add(LigneArrete.builder()
                         .document(c.getDocument())
                         .documentId(c.getDocumentId())
@@ -239,8 +251,8 @@ public class CalculerCompteCourantUseCase {
         return ArreteCompte.builder()
                 .perimetre(perimetre)
                 .perimetreId(perimetreId)
-                .periodeDebut(debut)
-                .periodeFin(fin)
+                .periodeDebut(debutEffectif(decomptes, debut))
+                .periodeFin(finEffective(decomptes, fin))
                 .lignes(lignes)
                 .reglements(reglements)
                 .dettesRestantes(dettesRestantes(decomptes, perimetre, perimetreId, fin))
@@ -331,19 +343,22 @@ public class CalculerCompteCourantUseCase {
      * de resserrer (arrêté de pures dettes).
      */
     static LocalDate debutEffectif(List<DecompteBeneficiaire> decomptes, LocalDate demande) {
-        return datesCotisations(decomptes).min(LocalDate::compareTo).orElse(demande).withDayOfMonth(1);
+        return premierJour(decomptes.stream().flatMap(d -> d.getCotisations().stream()), demande);
     }
 
     static LocalDate finEffective(List<DecompteBeneficiaire> decomptes, LocalDate demandee) {
-        LocalDate fin = datesCotisations(decomptes).max(LocalDate::compareTo).orElse(demandee);
-        return fin.withDayOfMonth(fin.lengthOfMonth());
+        return dernierJour(decomptes.stream().flatMap(d -> d.getCotisations().stream()), demandee);
     }
 
-    private static Stream<LocalDate> datesCotisations(List<DecompteBeneficiaire> decomptes) {
-        return decomptes.stream()
-                .flatMap(d -> d.getCotisations().stream())
-                .map(LigneCotisation::getDateCotisation)
-                .filter(Objects::nonNull);
+    private static LocalDate premierJour(Stream<LigneCotisation> cotisations, LocalDate demande) {
+        return cotisations.map(LigneCotisation::getDateCotisation).filter(Objects::nonNull)
+                .min(LocalDate::compareTo).orElse(demande).withDayOfMonth(1);
+    }
+
+    private static LocalDate dernierJour(Stream<LigneCotisation> cotisations, LocalDate demandee) {
+        LocalDate fin = cotisations.map(LigneCotisation::getDateCotisation).filter(Objects::nonNull)
+                .max(LocalDate::compareTo).orElse(demandee);
+        return fin.withDayOfMonth(fin.lengthOfMonth());
     }
 
     /**
@@ -389,6 +404,7 @@ public class CalculerCompteCourantUseCase {
         for (DecompteBeneficiaire.Allocation a : compensationsCumulees(decomptes)) {
             impute.put(cle(a.getCreance()), a.getMontant());
         }
+        LocalDate finArrete = finEffective(decomptes, fin);
         Map<SelectionArrete.CreanceKey, LigneCreance> creances = new LinkedHashMap<>();
         decomptes.forEach(d -> d.getCreancesOuvertes().forEach(c -> creances.putIfAbsent(cle(c), c)));
         if (perimetre == PerimetreArrete.VEHICULE) {
@@ -403,7 +419,7 @@ public class CalculerCompteCourantUseCase {
                     .forEach(c -> creances.putIfAbsent(cle(c), c));
         }
         return creances.values().stream()
-                .filter(c -> c.getDateReference() == null || fin == null || !c.getDateReference().isAfter(fin))
+                .filter(c -> !apres(c, finArrete))
                 .map(c -> DetteRestanteArrete.builder()
                         .document(c.getDocument())
                         .documentId(c.getDocumentId())
@@ -466,35 +482,15 @@ public class CalculerCompteCourantUseCase {
         }
     }
 
-    /**
-     * Premier jour du premier mois de cotisations : ce que l'arrêté enregistré
-     * portera comme début (voir {@link #debutEffectif}). La période demandée ne
-     * convient pas — « tout le fonds » remonte à un siècle, et aucune dette n'y
-     * serait antérieure.
-     */
-    private static LocalDate debutDuFonds(List<Brouillon> brouillons, LocalDate demande) {
-        return brouillons.stream()
-                .flatMap(b -> b.cotisations.stream())
-                .map(LigneCotisation::getDateCotisation)
-                .filter(Objects::nonNull)
-                .min(LocalDate::compareTo).orElse(demande).withDayOfMonth(1);
-    }
-
     /** Fige un brouillon en décompte : les totaux se lisent sur l'état final des créances. */
-    private DecompteBeneficiaire figer(Brouillon b, LocalDate debut, LocalDate fin) {
+    private DecompteBeneficiaire figer(Brouillon b, LocalDate debut) {
         BigDecimal totalCompense = b.allocations.stream()
                 .map(DecompteBeneficiaire.Allocation::getMontant)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         // Ce qui reste dû SUR SES créances, quel que soit le fonds qui les a
         // entamées : sur un arrêté par véhicule, une dette éteinte par le
         // chauffeur d'à côté n'est plus un reliquat pour son porteur.
-        //
-        // Borné à la fin de période : le reliquat est ce que CETTE période
-        // laisse à la suivante. Une créance postérieure reste compensable, mais
-        // si le fonds ne l'atteint pas elle sera simplement une créance de la
-        // période suivante, pas un report.
         BigDecimal reliquat = b.creances.stream()
-                .filter(c -> !apres(c, fin))
                 .map(c -> c.reste)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         // Ce que les périodes précédentes lui ont laissé, tel qu'il le devait
@@ -527,8 +523,8 @@ public class CalculerCompteCourantUseCase {
         return d != null && debut != null && d.isBefore(debut);
     }
 
-    private static boolean apres(CreanceOuverte c, LocalDate fin) {
-        LocalDate d = c.ligne.getDateReference();
+    private static boolean apres(LigneCreance c, LocalDate fin) {
+        LocalDate d = c.getDateReference();
         return d != null && fin != null && d.isAfter(fin);
     }
 

@@ -717,6 +717,32 @@ class CalculerCompteCourantUseCaseTest {
     }
 
     @Test
+    @DisplayName("Les dettes postérieures à l'arrêté n'y entrent pas, même avec du fonds disponible")
+    void dettes_posterieures_exclues() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
+        creancesDuVehicule(
+                creanceDe(CHAUFFEUR, 100L, 3_000, FIN),
+                creanceDe(CHAUFFEUR, 200L, 2_000, FIN.plusDays(1)),
+                creanceDe(AUTRE, 300L, 1_000, FIN.plusDays(1)),
+                detteDuVehicule(900L, 4_000, FIN.plusDays(2)));
+
+        // « Tout le fonds » : la fin se lit sur le dernier mois de cotisations, pas sur 2100.
+        LocalDate finLarge = LocalDate.of(2100, 12, 31);
+        List<DecompteBeneficiaire> decomptes =
+                useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, finLarge);
+        assertThat(decomptes).singleElement().satisfies(d -> {
+            assertThat(d.getTotalCompense()).isEqualByComparingTo("3000");
+            assertThat(d.getNet()).isEqualByComparingTo("7000");
+            assertThat(d.getReliquat()).isEqualByComparingTo("0");
+        });
+
+        ArreteCompte apercu = useCase.construireApercu(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, finLarge);
+        assertThat(apercu.getLignes()).filteredOn(l -> l.getSens() == SensArrete.DEBIT)
+                .extracting(LigneArrete::getDocumentId).containsExactly(100L);
+        assertThat(apercu.getDettesRestantes()).isEmpty();
+    }
+
+    @Test
     @DisplayName("Un arrêté par chauffeur rappelle les dettes collectives sans les déduire")
     void chauffeur_rappel_des_dettes_collectives() {
         cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));

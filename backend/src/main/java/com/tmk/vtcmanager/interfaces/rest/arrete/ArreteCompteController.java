@@ -2,10 +2,10 @@ package com.tmk.vtcmanager.interfaces.rest.arrete;
 
 import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
+import com.tmk.vtcmanager.application.domain.recette.LigneRecette;
 import com.tmk.vtcmanager.application.domain.finance.CompteCourant;
 import com.tmk.vtcmanager.application.usecases.arrete.AnnulerArreteUseCase;
 import com.tmk.vtcmanager.application.usecases.arrete.ArreterCompteUseCase;
-import com.tmk.vtcmanager.application.usecases.arrete.CalculerCompteCourantUseCase;
 import com.tmk.vtcmanager.application.usecases.arrete.GetArreteDecompteUseCase;
 import com.tmk.vtcmanager.application.usecases.arrete.GetArreteUseCase;
 import com.tmk.vtcmanager.application.usecases.arrete.GetCompteCourantUseCase;
@@ -16,6 +16,7 @@ import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.ChauffeurArreteRes
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.CompteCourantResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.DetteRestanteArreteResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.LigneArreteResponse;
+import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.RecetteAnnuleeResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.ReglementArreteResponse;
 import com.tmk.vtcmanager.interfaces.rest.common.AnnulationRequest;
 import jakarta.validation.Valid;
@@ -49,7 +50,6 @@ import java.util.stream.Collectors;
 public class ArreteCompteController {
 
     private final GetCompteCourantUseCase getCompteCourantUseCase;
-    private final CalculerCompteCourantUseCase calculerCompteCourantUseCase;
     private final ArreterCompteUseCase arreterCompteUseCase;
     private final AnnulerArreteUseCase annulerArreteUseCase;
     private final GetArreteUseCase getArreteUseCase;
@@ -75,7 +75,7 @@ public class ArreteCompteController {
             @RequestParam Long perimetreId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate debut,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fin) {
-        return toArrete(calculerCompteCourantUseCase.construireApercu(perimetre, perimetreId, debut, fin));
+        return toDecompte(getArreteDecompteUseCase.apercuEcran(perimetre, perimetreId, debut, fin));
     }
 
     /** Exécute l'arrêté : compensation + décaissement du net + cotisations RESTITUEE. */
@@ -113,8 +113,8 @@ public class ArreteCompteController {
 
     @GetMapping("/arretes/{id}")
     public ArreteResponse detail(@PathVariable Long id) {
-        return getArreteUseCase.detail(id)
-                .map(ArreteCompteController::toArrete)
+        return getArreteDecompteUseCase.detail(id)
+                .map(ArreteCompteController::toDecompte)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Arrêté introuvable : " + id));
     }
 
@@ -178,6 +178,14 @@ public class ArreteCompteController {
     }
 
     public static ArreteResponse toArrete(ArreteCompte a) {
+        return toArrete(a, List.of());
+    }
+
+    private static ArreteResponse toDecompte(GetArreteDecompteUseCase.Decompte d) {
+        return toArrete(d.arrete(), d.recettesAnnulees());
+    }
+
+    private static ArreteResponse toArrete(ArreteCompte a, List<LigneRecette> recettesAnnulees) {
         List<ReglementArreteResponse> reglements = a.getReglements().stream()
                 .map(r -> new ReglementArreteResponse(r.getChauffeurId(), r.getChauffeurNom(),
                         r.getTotalCotisations(), r.getTotalCreancesCompensees(),
@@ -187,7 +195,7 @@ public class ArreteCompteController {
                 .toList();
         List<LigneArreteResponse> lignes = a.getLignes().stream()
                 .map(l -> new LigneArreteResponse(l.getDocument(), l.getDocumentId(),
-                        l.getChauffeurId(), l.getVehiculeId(), l.getImmatriculation(),
+                        l.getChauffeurId(), l.getChauffeurNom(), l.getVehiculeId(), l.getImmatriculation(),
                         l.getDateDocument(), l.getMontant(), l.getRestant(),
                         l.getMontantDu(), l.getResteApres(), l.getSens()))
                 .toList();
@@ -203,8 +211,15 @@ public class ArreteCompteController {
                 a.totalRestitue(), a.getResteNet(), lignes, reglements,
                 a.getDettesRestantes().stream()
                         .map(d -> new DetteRestanteArreteResponse(d.getDocument(), d.getDocumentId(),
-                                d.getChauffeurId(), d.getVehiculeId(), d.getImmatriculation(),
+                                d.getChauffeurId(), d.getChauffeurNom(), d.getVehiculeId(), d.getImmatriculation(),
                                 d.getDateDocument(), d.getMontantDu(), d.getReste()))
+                        .toList(),
+                a.getPrecedent() != null ? a.getPrecedent().debutMois() : null,
+                a.getPrecedent() != null ? a.getPrecedent().finMois() : null,
+                a.getContraventionsSansChauffeur(),
+                recettesAnnulees.stream()
+                        .map(r -> new RecetteAnnuleeResponse(r.getDateRecette(), r.getChauffeurNom(),
+                                r.getVehiculeImmatriculation(), r.getMontantAttendu(), r.getMotifAnnulation()))
                         .toList());
     }
 }

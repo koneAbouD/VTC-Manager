@@ -11,6 +11,7 @@ public record DetteRestanteArreteResponse(
         Long documentId,
         /** Null : dette du véhicule sans chauffeur rattaché. */
         Long chauffeurId,
+        String chauffeurNom,
         Long vehiculeId,
         String immatriculation,
         LocalDate dateDocument,

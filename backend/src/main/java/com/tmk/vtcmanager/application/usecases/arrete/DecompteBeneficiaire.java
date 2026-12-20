@@ -38,8 +38,8 @@ public class DecompteBeneficiaire {
     /**
      * Ce qui reste dû après l'arrêté sur SES créances datées jusqu'à la fin de
      * la période — y compris les décochées et le reliquat antérieur non couvert.
-     * Les créances postérieures à la période, même compensables, n'en font pas
-     * partie : elles relèvent de l'arrêté suivant.
+     * Les créances postérieures à la période n'entrent pas dans l'arrêté : elles
+     * relèvent du suivant.
      */
     private final BigDecimal reliquat;
     /**

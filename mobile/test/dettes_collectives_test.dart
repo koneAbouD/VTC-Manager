@@ -37,6 +37,23 @@ ReglementArrete _reglement(int id, String nom) => ReglementArrete(
     montantNet: 0,
     reliquatReporte: 0);
 
+/// Les montants d'une ligne du décompte, chauffeur par chauffeur puis total.
+List<String> _rangee(WidgetTester tester, String titre) {
+  final table = tester.widget<Table>(find.byType(Table));
+  for (final r in table.children) {
+    final textes = [
+      for (final c in r.children)
+        tester
+            .widget<Text>(find.descendant(
+                of: find.byWidget(c), matching: find.byType(Text)))
+            .data!
+            .replaceAll(RegExp(r'\s'), ' ')
+    ];
+    if (textes.first == titre) return textes.sublist(1);
+  }
+  fail('Ligne absente du décompte : $titre');
+}
+
 Future<void> _ouvrir(WidgetTester tester, Widget page,
     [ArreteCompte? apercu]) async {
   tester.view.physicalSize = const Size(1200, 6000);
@@ -82,22 +99,10 @@ void main() {
       ),
     );
 
-    expect(find.text('Dettes collectives'), findsOneWidget);
-    // 3 000 chacun. Koffi n'a que 1 000 : Aya complète, et l'écran le dit.
-    expect(find.text('Part de Aya Traoré'), findsOneWidget);
-    expect(find.text('Part de Koffi Yao'), findsOneWidget);
-    expect(
-        find.text('dont ${CurrencyFormatter.format(3000)} '
-            'pour sa part des dettes collectives'),
-        findsNWidgets(2));
-    expect(
-        find.text('${CurrencyFormatter.format(2000)} de cette part payés par '
-            'un collègue'),
-        findsOneWidget);
-    expect(
-        find.text('dont ${CurrencyFormatter.format(2000)} pour les dettes '
-            'd\'autres chauffeurs du véhicule'),
-        findsOneWidget);
+    // 3 000 chacun. Koffi n'a que 1 000 : Aya complète, et « Autres » le dit.
+    expect(_rangee(tester, '– Collectives'), ['3 000', '3 000', '6 000']);
+    expect(_rangee(tester, '– Autres'), ['2 000', '-2 000', '0']);
+    expect(_rangee(tester, '= À verser'), ['5 000', '0', '5 000']);
     expect(
         find.text('Verser ${CurrencyFormatter.format(5000)}'), findsOneWidget);
   });
@@ -142,10 +147,51 @@ void main() {
     );
 
     // 10 000 − 7 000 de juillet : la contravention passe avant la recette du mois.
+    expect(_rangee(tester, '– Antérieures'), ['7 000', '7 000']);
+    expect(_rangee(tester, '– Collectives'), ['3 000', '3 000']);
+    expect(find.text('– Individuelles'), findsNothing);
+  });
+
+  testWidgets('les dettes postérieures aux cotisations cochées disparaissent',
+      (tester) async {
+    LigneArrete ligne(String document, int id, DateTime date, double montant) =>
+        LigneArrete(
+            document: document,
+            documentId: id,
+            chauffeurId: 3,
+            dateDocument: date,
+            montant: montant,
+            restant: montant,
+            montantDu: montant,
+            sens: document == 'COTISATION' ? 'CREDIT' : 'DEBIT');
+    await _ouvrir(
+      tester,
+      const ArreteFormPage(
+          perimetre: 'CHAUFFEUR', perimetreId: 3, libelle: 'Aya Traoré'),
+      ArreteCompte(
+        perimetre: 'CHAUFFEUR',
+        perimetreId: 3,
+        periodeDebut: DateTime(2026, 8, 1),
+        periodeFin: DateTime(2026, 9, 30),
+        totalRestitue: 0,
+        lignes: [
+          ligne('COTISATION', 1, DateTime(2026, 8, 4), 10000),
+          ligne('COTISATION', 2, DateTime(2026, 9, 4), 5000),
+          ligne('RECETTE', 100, DateTime(2026, 8, 31), 3000),
+          ligne('PENALITE', 200, DateTime(2026, 9, 1), 2000),
+        ],
+        reglements: [_reglement(3, 'Aya Traoré')],
+      ),
+    );
     expect(
-        find.text('dont ${CurrencyFormatter.format(3000)} '
-            'pour sa part des dettes collectives'),
-        findsOneWidget);
+        find.text('Verser ${CurrencyFormatter.format(10000)}'), findsOneWidget);
+
+    // Sans la cotisation de septembre, l'arrêté finit le 31 août.
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox), findsNWidgets(3));
+    expect(
+        find.text('Verser ${CurrencyFormatter.format(7000)}'), findsOneWidget);
   });
 
   testWidgets('la restitution par chauffeur rappelle les dettes collectives',
@@ -169,7 +215,8 @@ void main() {
       ),
     );
 
-    expect(find.textContaining('Dettes collectives non réglées'),
+    expect(find.text('Collectives'), findsOneWidget);
+    expect(find.textContaining('se règlent à l\'arrêté par véhicule'),
         findsOneWidget);
     expect(
         find.text('Verser ${CurrencyFormatter.format(10000)}'), findsOneWidget);

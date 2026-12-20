@@ -209,7 +209,6 @@ void main() {
         expect([aya.retenuPourAutrui, koffi.retenuPourAutrui], [6000, 0]);
         expect([aya.aideRecue, koffi.aideRecue], [0, 6000]);
         expect([aya.resteDu, koffi.resteDu], [2000, 2001]);
-        expect(arrete.totalReliquat, 4001);
         expect(
             composerDecompte(arrete, 'Koffi Yao', koffi),
             contains('• Payé pour vous par un collègue sur cette part : '

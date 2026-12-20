@@ -57,6 +57,7 @@ class LigneArrete {
   final String document; // COTISATION | RECETTE | PENALITE | CONTRAVENTION
   final int documentId;
   final int? chauffeurId;
+  final String? chauffeurNom;
   final int? vehiculeId;
   final String? immatriculation;
 
@@ -87,6 +88,7 @@ class LigneArrete {
     required this.document,
     required this.documentId,
     this.chauffeurId,
+    this.chauffeurNom,
     this.vehiculeId,
     this.immatriculation,
     this.dateDocument,
@@ -114,6 +116,7 @@ class LigneArrete {
         document: j['document'] ?? '',
         documentId: (j['documentId'] as num).toInt(),
         chauffeurId: (j['chauffeurId'] as num?)?.toInt(),
+        chauffeurNom: j['chauffeurNom'] as String?,
         vehiculeId: (j['vehiculeId'] as num?)?.toInt(),
         immatriculation: j['immatriculation'] as String?,
         dateDocument: j['dateDocument'] != null
@@ -135,6 +138,7 @@ class DetteRestanteArrete {
 
   /// Null : dette collective, due par l'équipe du véhicule.
   final int? chauffeurId;
+  final String? chauffeurNom;
   final int? vehiculeId;
   final String? immatriculation;
   final DateTime? dateDocument;
@@ -149,6 +153,7 @@ class DetteRestanteArrete {
     required this.document,
     required this.documentId,
     this.chauffeurId,
+    this.chauffeurNom,
     this.vehiculeId,
     this.immatriculation,
     this.dateDocument,
@@ -166,6 +171,7 @@ class DetteRestanteArrete {
         document: j['document'] ?? '',
         documentId: (j['documentId'] as num).toInt(),
         chauffeurId: (j['chauffeurId'] as num?)?.toInt(),
+        chauffeurNom: j['chauffeurNom'] as String?,
         vehiculeId: (j['vehiculeId'] as num?)?.toInt(),
         immatriculation: j['immatriculation'] as String?,
         dateDocument: j['dateDocument'] != null
@@ -247,6 +253,31 @@ class ChauffeurArrete {
       );
 }
 
+/// Recette annulée de la période : hors calcul, elle explique un jour non
+/// réclamé.
+class RecetteAnnulee {
+  final DateTime? date;
+  final String? chauffeurNom;
+  final String? immatriculation;
+  final double? montant;
+  final String? motif;
+
+  const RecetteAnnulee(
+      {this.date,
+      this.chauffeurNom,
+      this.immatriculation,
+      this.montant,
+      this.motif});
+
+  factory RecetteAnnulee.fromJson(Map<String, dynamic> j) => RecetteAnnulee(
+        date: j['date'] != null ? DateTime.parse(j['date'] as String) : null,
+        chauffeurNom: j['chauffeurNom'] as String?,
+        immatriculation: j['immatriculation'] as String?,
+        montant: (j['montant'] as num?)?.toDouble(),
+        motif: j['motif'] as String?,
+      );
+}
+
 /// Part [i] sur [n] d'un total, au franc ; la dernière prend le reste de la
 /// division. La même règle que le décompte PDF.
 double partEgale(double total, int i, int n) {
@@ -314,6 +345,15 @@ class ArreteCompte {
   /// les arrêtés antérieurs à ce détail.
   final List<DetteRestanteArrete> dettesRestantes;
 
+  /// Mois de l'arrêté précédent, d'où viennent les dettes antérieures.
+  final DateTime? precedentDebut;
+  final DateTime? precedentFin;
+
+  /// Contraventions individuelles sans conducteur connu : dues, mais pas par
+  /// l'équipe du véhicule.
+  final Set<int> contraventionsSansChauffeur;
+  final List<RecetteAnnulee> recettesAnnulees;
+
   const ArreteCompte({
     this.id,
     required this.perimetre,
@@ -330,29 +370,41 @@ class ArreteCompte {
     required this.lignes,
     required this.reglements,
     this.dettesRestantes = const [],
+    this.precedentDebut,
+    this.precedentFin,
+    this.contraventionsSansChauffeur = const {},
+    this.recettesAnnulees = const [],
   });
 
   bool get estAnnule => statut == 'ANNULE';
 
-  /// Total des créances compensées, tous bénéficiaires confondus.
-  double get totalCompense =>
-      reglements.fold(0, (s, r) => s + r.totalCreancesCompensees);
+  /// Un arrêté couvre des mois entiers ; les anciens portent des bornes
+  /// resserrées, élargies à la lecture.
+  DateTime get debutMois => DateTime(periodeDebut.year, periodeDebut.month, 1);
+  DateTime get finMois => DateTime(periodeFin.year, periodeFin.month + 1, 0);
 
-  /// Part de [totalCompense] allée aux dettes collectives. Lue sur les lignes :
+  bool estSansChauffeur(String document, int documentId, int? chauffeurId) =>
+      chauffeurId == null &&
+      document == 'CONTRAVENTION' &&
+      contraventionsSansChauffeur.contains(documentId);
+
+  bool _collective(LigneArrete l) =>
+      l.estCollective &&
+      !estSansChauffeur(l.document, l.documentId, l.chauffeurId);
+
+  /// Ce que l'arrêté a réglé de dettes collectives. Lue sur les lignes :
   /// les arrêtés anciens n'en consignent pas la répartition.
   double get totalCollectifCompense => lignes
-      .where((l) => l.estCollective)
+      .where(_collective)
       .fold(0, (s, l) => s + l.montant);
 
   /// Dettes collectives laissées ouvertes.
   List<DetteRestanteArrete> get dettesCollectivesRestantes =>
-      dettesRestantes.where((d) => d.estCollective).toList();
-
-  /// Reste dû à la fin de la période, reporté sur l'arrêté suivant. Les dettes
-  /// collectives n'y comptent que sur un arrêté par véhicule, qui les règle.
-  double get totalReliquat =>
-      reglements.fold(0.0, (s, r) => s + r.reliquatReporte) +
-      _resteCollectif;
+      dettesRestantes
+          .where((d) =>
+              d.estCollective &&
+              !estSansChauffeur(d.document, d.documentId, d.chauffeurId))
+          .toList();
 
   double get _resteCollectif => perimetre == 'VEHICULE'
       ? dettesCollectivesRestantes.fold(0.0, (s, d) => s + d.reste)
@@ -380,7 +432,7 @@ class ArreteCompte {
     }
     final nbDettes = {
       for (final l in lignes)
-        if (l.estCollective) '${l.document}:${l.documentId}',
+        if (_collective(l)) '${l.document}:${l.documentId}',
       for (final d in dettesCollectivesRestantes) '${d.document}:${d.documentId}',
     }.length;
     final (:part, :autres) = RepartitionReglement.partager(
@@ -398,14 +450,6 @@ class ArreteCompte {
           : 0,
     );
   }
-
-  /// Reste dû des périodes précédentes, repris par cet arrêté.
-  double get totalReliquatAnterieur =>
-      reglements.fold(0, (s, r) => s + r.reliquatAnterieur);
-
-  /// Total des cotisations de la période, tous bénéficiaires confondus.
-  double get totalCotisations =>
-      reglements.fold(0, (s, r) => s + r.totalCotisations);
 
   factory ArreteCompte.fromJson(Map<String, dynamic> j) => ArreteCompte(
         id: (j['id'] as num?)?.toInt(),
@@ -430,6 +474,19 @@ class ArreteCompte {
             .toList(),
         dettesRestantes: ((j['dettesRestantes'] as List?) ?? [])
             .map((e) => DetteRestanteArrete.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        precedentDebut: j['precedentDebut'] != null
+            ? DateTime.parse(j['precedentDebut'] as String)
+            : null,
+        precedentFin: j['precedentFin'] != null
+            ? DateTime.parse(j['precedentFin'] as String)
+            : null,
+        contraventionsSansChauffeur: {
+          for (final id in (j['contraventionsSansChauffeur'] as List?) ?? [])
+            (id as num).toInt()
+        },
+        recettesAnnulees: ((j['recettesAnnulees'] as List?) ?? [])
+            .map((e) => RecetteAnnulee.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
 }

@@ -32,9 +32,9 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Produit le décompte PDF d'un arrêté de compte (enrichi du reste à restituer/dû
+ * Produit le décompte d'un arrêté de compte (enrichi du reste à restituer/dû
  * et des recettes annulées du périmètre sur la période), ou son aperçu avant
- * enregistrement pour une sélection de lignes.
+ * enregistrement : en PDF, ou en données pour l'écran, qui montre la même chose.
  */
 @RequiredArgsConstructor
 public class GetArreteDecompteUseCase {
@@ -52,6 +52,25 @@ public class GetArreteDecompteUseCase {
         ArreteCompte arrete = getArreteUseCase.detail(arreteId)
                 .orElseThrow(() -> new IllegalArgumentException("Arrêté introuvable : " + arreteId));
         return rendre(arrete);
+    }
+
+    /** Un arrêté et ce que son décompte montre en plus de lui. */
+    public record Decompte(ArreteCompte arrete, List<LigneRecette> recettesAnnulees) {
+    }
+
+    /** Ce que montre le PDF de {@link #executer}, pour l'écran. */
+    public Optional<Decompte> detail(Long arreteId) {
+        return getArreteUseCase.detail(arreteId).map(this::completer);
+    }
+
+    /**
+     * L'aperçu de l'écran de saisie : toutes les lignes du périmètre, cochables,
+     * avec les noms et rappels que porterait le PDF.
+     */
+    public Decompte apercuEcran(PerimetreArrete perimetre, Long perimetreId, LocalDate debut, LocalDate fin) {
+        ArreteCompte arrete = calculerCompteCourantUseCase.construireApercu(perimetre, perimetreId, debut, fin);
+        nommer(arrete);
+        return completer(arrete);
     }
 
     /**
@@ -105,12 +124,17 @@ public class GetArreteDecompteUseCase {
     }
 
     private byte[] rendre(ArreteCompte arrete) {
+        Decompte decompte = completer(arrete);
+        return arreteDocumentRenderer.renderDecomptePdf(decompte.arrete(), decompte.recettesAnnulees());
+    }
+
+    private Decompte completer(ArreteCompte arrete) {
         List<LigneRecette> annulees = recettesAnnulees(arrete);
         abregerNoms(arrete, annulees);
         arrete.setPrecedent(arreteCompteRepository.findPrecedent(arrete.getPerimetre(), arrete.getPerimetreId(),
                 arrete.debutMois(), arrete.getId()).orElse(null));
         arrete.setContraventionsSansChauffeur(contraventionsSansChauffeur(arrete));
-        return arreteDocumentRenderer.renderDecomptePdf(arrete, annulees);
+        return new Decompte(arrete, annulees);
     }
 
     /**
