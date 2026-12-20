@@ -7,12 +7,14 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
 
 # 1) Résolution des dépendances en couche cachée (rebuild rapide si seul le code change)
+#    Pas de --mount=type=cache : GitHub Actions conserve les couches, pas ces montages,
+#    et chaque build retéléchargeait tout depuis Maven Central (erreurs 429).
 COPY pom.xml .
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline
+RUN mvn -B -q dependency:go-offline
 
 # 2) Compilation et packaging (tests ignorés ici : à exécuter dans la CI)
 COPY src ./src
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q clean package -DskipTests
+RUN mvn -B -q clean package -DskipTests
 
 # 3) Extraction des couches Spring Boot pour optimiser le cache d'image runtime
 RUN mkdir -p target/extracted \
