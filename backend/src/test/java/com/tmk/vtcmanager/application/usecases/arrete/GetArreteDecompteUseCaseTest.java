@@ -13,6 +13,7 @@ import com.tmk.vtcmanager.application.domain.recette.StatutLigneRecette;
 import com.tmk.vtcmanager.application.ports.document.ArreteDocumentRenderer;
 import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
 import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
+import com.tmk.vtcmanager.application.ports.persistence.ArreteCompteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneRecetteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
@@ -47,6 +48,7 @@ class GetArreteDecompteUseCaseTest {
     @Mock private CalculerCompteCourantUseCase calculerCompteCourantUseCase;
     @Mock private VehiculeRepository vehiculeRepository;
     @Mock private ChauffeurRepository chauffeurRepository;
+    @Mock private ArreteCompteRepository arreteCompteRepository;
     @InjectMocks private GetArreteDecompteUseCase useCase;
 
     private static ArreteCompte arrete(PerimetreArrete perimetre) {
@@ -118,6 +120,20 @@ class GetArreteDecompteUseCaseTest {
                 .containsExactly("Kouassi Jean-Baptiste", "Kouassi Jean-Baptiste", null);
         assertThat(a.getDettesRestantes()).extracting(DetteRestanteArrete::getChauffeurNom)
                 .containsExactly("Kouassi Jean-Baptiste", "Awa Traoré");
+    }
+
+    @Test
+    @DisplayName("l'arrêté précédent du périmètre est cherché avant le premier jour du mois")
+    void arretePrecedent() {
+        ArreteCompte a = arrete(PerimetreArrete.VEHICULE);
+        ArreteCompte aout = ArreteCompte.builder().id(9L).build();
+        when(getArreteUseCase.detail(1L)).thenReturn(Optional.of(a));
+        when(arreteCompteRepository.findPrecedent(PerimetreArrete.VEHICULE, 7L, LocalDate.of(2026, 9, 1), 1L))
+                .thenReturn(Optional.of(aout));
+
+        useCase.executer(1L);
+
+        assertThat(a.getPrecedent()).isSameAs(aout);
     }
 
     private static final LocalDate DEBUT = LocalDate.of(2000, 1, 1);

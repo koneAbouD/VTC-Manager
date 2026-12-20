@@ -109,10 +109,14 @@ class ArreteDecomptePdfRendererTest {
                 DetteRestanteArrete.builder().document(TypeDocumentCreance.CONTRAVENTION).documentId(10L)
                         .dateDocument(LocalDate.of(2026, 9, 25))
                         .montantDu(new BigDecimal("3000")).reste(new BigDecimal("3000")).build()));
+        assertThat(texte(renderer.renderDecomptePdf(a))).contains("Antérieures").doesNotContain("Antérieures :");
 
+        // Bornes resserrées d'un arrêté ancien : le titre couvre quand même le mois.
+        a.setPrecedent(ArreteCompte.builder().periodeDebut(LocalDate.of(2026, 8, 3))
+                .periodeFin(LocalDate.of(2026, 8, 28)).build());
         String texte = texte(renderer.renderDecomptePdf(a));
         assertThat(texte).containsSubsequence("2. Dettes", "Montant Compensé Reste dû",
-                "Antérieures : période du 05/07/2026 au 31/08/2026",
+                "Antérieures : arrêté du 01/08/2026 au 31/08/2026",
                 // 21 000 réclamés, 2 000 payés avant l'arrêté.
                 "05/07/2026 Recette Jean Kouassi 21 000 15 000 4 000",
                 "02/08/2026 Contravention Équipe du véhicule 2 000 0 2 000",

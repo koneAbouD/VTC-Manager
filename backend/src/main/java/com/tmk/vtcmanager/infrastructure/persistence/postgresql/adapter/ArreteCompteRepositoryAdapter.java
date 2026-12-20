@@ -260,6 +260,18 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
     }
 
     @Override
+    public Optional<ArreteCompte> findPrecedent(PerimetreArrete perimetre, Long perimetreId,
+                                                LocalDate avant, Long arreteId) {
+        return jdbcTemplate.query(SELECT_ENTETE + """
+                 WHERE a.perimetre = ? AND a.perimetre_id = ? AND a.statut = 'VALIDE'
+                   AND a.periode_fin < ? AND a.id < ?
+                 ORDER BY a.periode_fin DESC, a.id DESC
+                 LIMIT 1
+                """, ARRETE_MAPPER, perimetre.name(), perimetreId, avant,
+                arreteId != null ? arreteId : Long.MAX_VALUE).stream().findFirst();
+    }
+
+    @Override
     public List<ArreteCompte> findAll(LocalDate debut, LocalDate fin) {
         StringBuilder sql = new StringBuilder(SELECT_ENTETE + " WHERE 1 = 1");
         List<Object> args = new ArrayList<>();

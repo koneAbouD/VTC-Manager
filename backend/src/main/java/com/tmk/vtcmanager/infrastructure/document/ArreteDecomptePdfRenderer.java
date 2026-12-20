@@ -92,7 +92,7 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                 entete(c, arrete, debut, fin);
                 cotisations(c, arrete, debut, fin, parVehicule);
                 List<Dette> dettes = rassemblerDettes(arrete);
-                dettes(c, dettes, debut, parVehicule);
+                dettes(c, dettes, arrete.getPrecedent(), debut, parVehicule);
                 recettesAnnulees(c, recettesAnnulees, parVehicule);
                 decompte(c, arrete, dettes, parVehicule);
                 notes(c, parVehicule);
@@ -276,7 +276,8 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
      * <p>Sur un arrêté par chauffeur, les dettes collectives restent toutes dans
      * leur groupe et hors du total : il ne les règle pas, elles sont rappelées.</p>
      */
-    private void dettes(Curseur c, List<Dette> dettes, LocalDate debut, boolean parVehicule) throws IOException {
+    private void dettes(Curseur c, List<Dette> dettes, ArreteCompte precedent, LocalDate debut,
+                        boolean parVehicule) throws IOException {
         List<Dette> anterieures = new ArrayList<>();
         List<Dette> individuelles = new ArrayList<>();
         List<Dette> collectives = new ArrayList<>();
@@ -296,9 +297,8 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
             return;
         }
         enteteDettes(c, parVehicule);
-        // Les dettes sont triées par date : la première est la plus ancienne.
-        groupeDettes(c, anterieures.isEmpty() ? "Antérieures" : "Antérieures : période du "
-                + date(anterieures.get(0).date) + " au " + date(debut.minusDays(1)), anterieures, parVehicule);
+        groupeDettes(c, precedent == null ? "Antérieures" : "Antérieures : arrêté du "
+                + date(precedent.debutMois()) + " au " + date(precedent.finMois()), anterieures, parVehicule);
         groupeDettes(c, "Individuelles", individuelles, parVehicule);
         groupeDettes(c, "Collectives", collectives, parVehicule);
 

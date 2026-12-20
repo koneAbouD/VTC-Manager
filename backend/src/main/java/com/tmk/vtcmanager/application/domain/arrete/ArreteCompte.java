@@ -39,6 +39,13 @@ public class ArreteCompte {
      */
     private BigDecimal resteNet;
 
+    /**
+     * En-tête de l'arrêté précédent du même périmètre (transient, résolu pour
+     * le décompte) : c'est de lui que viennent les dettes antérieures. Null
+     * s'il n'y en a pas.
+     */
+    private ArreteCompte precedent;
+
     @Builder.Default
     private List<LigneArrete> lignes = new ArrayList<>();
     @Builder.Default

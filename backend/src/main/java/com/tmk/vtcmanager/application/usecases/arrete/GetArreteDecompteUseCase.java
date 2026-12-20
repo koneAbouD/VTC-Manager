@@ -12,6 +12,7 @@ import com.tmk.vtcmanager.application.domain.recette.StatutLigneRecette;
 import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
 import com.tmk.vtcmanager.application.ports.document.ArreteDocumentRenderer;
 import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
+import com.tmk.vtcmanager.application.ports.persistence.ArreteCompteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneRecetteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
@@ -40,6 +41,7 @@ public class GetArreteDecompteUseCase {
     private final CalculerCompteCourantUseCase calculerCompteCourantUseCase;
     private final VehiculeRepository vehiculeRepository;
     private final ChauffeurRepository chauffeurRepository;
+    private final ArreteCompteRepository arreteCompteRepository;
 
     public byte[] executer(Long arreteId) {
         ArreteCompte arrete = getArreteUseCase.detail(arreteId)
@@ -100,6 +102,8 @@ public class GetArreteDecompteUseCase {
     private byte[] rendre(ArreteCompte arrete) {
         List<LigneRecette> annulees = recettesAnnulees(arrete);
         abregerNoms(arrete, annulees);
+        arrete.setPrecedent(arreteCompteRepository.findPrecedent(arrete.getPerimetre(), arrete.getPerimetreId(),
+                arrete.debutMois(), arrete.getId()).orElse(null));
         return arreteDocumentRenderer.renderDecomptePdf(arrete, annulees);
     }
 

@@ -4,6 +4,7 @@ import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.ChauffeurArrete;
 import com.tmk.vtcmanager.application.domain.arrete.DetteRestanteArrete;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
 
@@ -43,6 +44,15 @@ public interface ArreteCompteRepository {
 
     /** Charge l'arrêté complet (en-tête + lignes + règlements + dettes restantes). */
     Optional<ArreteCompte> findById(Long id);
+
+    /**
+     * En-tête du dernier arrêté <b>valide</b> du périmètre dont la période
+     * s'achève avant {@code avant}. {@code arreteId} est l'arrêté que l'on
+     * édite : ceux enregistrés après lui ne le précèdent pas, même sur un mois
+     * plus ancien ; null pour un aperçu, que tous précèdent.
+     */
+    Optional<ArreteCompte> findPrecedent(PerimetreArrete perimetre, Long perimetreId,
+                                         LocalDate avant, Long arreteId);
 
     /**
      * Historique, du plus récent au plus ancien, éventuellement restreint aux
