@@ -291,6 +291,25 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
       }
     }
 
+    // À l'affichage, la part collective est la même pour tous ceux qui ont
+    // cotisé ; ce qu'un collègue a complété passe en aide, comme sur le PDF.
+    final equipe = [
+      for (final g in groupes)
+        if (fonds[g.chauffeurId]! > 0) g.chauffeurId
+    ];
+    final totalCollectif = collectif.values.fold(0.0, (s, v) => s + v);
+    final aideRecue = <int, double>{};
+    for (final (i, id) in equipe.indexed) {
+      final (:part, :autres) = RepartitionReglement.partager(
+          collectif[id]!,
+          partEgale(totalCollectif, i, equipe.length),
+          collectives.length,
+          equipe.length);
+      collectif[id] = part;
+      pourAutrui[id] = pourAutrui[id]! + math.max(autres, 0);
+      aideRecue[id] = math.max(-autres, 0);
+    }
+
     // Le reliquat est ce que la période laisse à la suivante : les créances
     // postérieures, même compensables, n'en sont pas. L'antérieur, lui, est ce
     // que les périodes précédentes laissaient, tel qu'il était dû en entrant.
@@ -305,7 +324,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
     }
 
     return _Decompte(groupes, fonds, dispo, compense, pourAutrui, collectif,
-        reliquat, anterieur);
+        aideRecue, reliquat, anterieur);
   }
 
   /// Un arrêté par chauffeur ne règle pas les dettes collectives : le dire
@@ -638,6 +657,7 @@ class _Decompte {
   final Map<int, double> _compense;
   final Map<int, double> _pourAutrui;
   final Map<int, double> _collectif;
+  final Map<int, double> _aideRecue;
   /// Reste dû après l'arrêté sur ses créances datées jusqu'à la fin de période.
   final Map<int, double> _reliquat;
 
@@ -645,18 +665,23 @@ class _Decompte {
   final Map<int, double> _anterieur;
 
   const _Decompte(this.groupes, this._fonds, this._net, this._compense,
-      this._pourAutrui, this._collectif, this._reliquat, this._anterieur);
+      this._pourAutrui, this._collectif, this._aideRecue,
+      this._reliquat, this._anterieur);
 
   double fonds(_GroupeBeneficiaire g) => _fonds[g.chauffeurId] ?? 0;
   double net(_GroupeBeneficiaire g) => _net[g.chauffeurId] ?? 0;
   double compense(_GroupeBeneficiaire g) => _compense[g.chauffeurId] ?? 0;
 
-  /// Ce que le fonds de ce chauffeur a mis sur les dettes des AUTRES. Toujours
+  /// Ce que le fonds de ce chauffeur a mis sur les dettes des AUTRES, y compris
+  /// pour compléter leur part collective. Toujours
   /// nul hors arrêté par véhicule — c'est là que les fonds se mutualisent.
   double pourAutrui(_GroupeBeneficiaire g) => _pourAutrui[g.chauffeurId] ?? 0;
 
-  /// Sa part des dettes collectives du véhicule.
+  /// Sa part égale des dettes collectives réglées.
   double collectif(_GroupeBeneficiaire g) => _collectif[g.chauffeurId] ?? 0;
+
+  /// Ce qu'un collègue paie de cette part, faute de cotisations suffisantes.
+  double aideRecue(_GroupeBeneficiaire g) => _aideRecue[g.chauffeurId] ?? 0;
 
   /// Ce qui reste dû sur SES créances de la période (et des précédentes) après
   /// l'arrêté, d'où que vienne l'argent qui les a entamées : une dette soldée
@@ -878,6 +903,14 @@ class _GroupeCard extends StatelessWidget {
               child: Text(
                   'dont ${CurrencyFormatter.format(decompte.collectif(groupe))} '
                   'pour sa part des dettes collectives',
+                  style: TextStyle(fontSize: 11, color: Colors.orange.shade900)),
+            ),
+          if (decompte.aideRecue(groupe) > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+              child: Text(
+                  '${CurrencyFormatter.format(decompte.aideRecue(groupe))} de '
+                  'cette part payés par un collègue',
                   style: TextStyle(fontSize: 11, color: Colors.orange.shade900)),
             ),
           if (pourAutrui > 0)

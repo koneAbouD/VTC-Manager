@@ -247,6 +247,49 @@ class ChauffeurArrete {
       );
 }
 
+/// Part [i] sur [n] d'un total, au franc ; la dernière prend le reste de la
+/// division. La même règle que le décompte PDF.
+double partEgale(double total, int i, int n) {
+  final part = (total / n).floorToDouble();
+  return i < n - 1 ? part : total - part * (n - 1);
+}
+
+/// Ce que le fonds d'un chauffeur a réglé, lu comme sur le décompte PDF : la
+/// part collective est la même pour tous ceux qui ont cotisé, et ce qu'un
+/// collègue a complété se lit dans [autres].
+class RepartitionReglement {
+  /// Réglé sur ses propres créances.
+  final double sesDettes;
+
+  /// Sa part égale des dettes collectives réglées.
+  final double partCollective;
+
+  /// Positif : réglé pour des collègues ou le véhicule. Négatif : aide reçue,
+  /// faute de cotisations suffisantes pour sa part.
+  final double autres;
+
+  /// Sa part égale des dettes collectives laissées ouvertes.
+  final double resteCollectif;
+
+  const RepartitionReglement(
+      {this.sesDettes = 0,
+      this.partCollective = 0,
+      this.autres = 0,
+      this.resteCollectif = 0});
+
+  /// [paye] est ce que son fonds a réglé hors de ses propres dettes, [part] sa
+  /// part égale des [nbDettes] dettes collectives. Le calcul arrondit dette par
+  /// dette : quelques francs d'écart ne sont pas une aide, ils restent dans la
+  /// part.
+  static ({double part, double autres}) partager(
+      double paye, double part, int nbDettes, int equipe) {
+    final autres = paye - part;
+    return autres.abs() < nbDettes * equipe
+        ? (part: paye, autres: 0)
+        : (part: part, autres: autres);
+  }
+}
+
 /// Arrêté de compte : en-tête + lignes snapshot + règlements. Sert aussi à l'aperçu.
 class ArreteCompte {
   final int? id;
@@ -305,9 +348,56 @@ class ArreteCompte {
   List<DetteRestanteArrete> get dettesCollectivesRestantes =>
       dettesRestantes.where((d) => d.estCollective).toList();
 
-  /// Reste dû à la fin de la période, reporté sur l'arrêté suivant.
+  /// Reste dû à la fin de la période, reporté sur l'arrêté suivant. Les dettes
+  /// collectives n'y comptent que sur un arrêté par véhicule, qui les règle.
   double get totalReliquat =>
-      reglements.fold(0, (s, r) => s + r.reliquatReporte);
+      reglements.fold(0.0, (s, r) => s + r.reliquatReporte) +
+      _resteCollectif;
+
+  double get _resteCollectif => perimetre == 'VEHICULE'
+      ? dettesCollectivesRestantes.fold(0.0, (s, d) => s + d.reste)
+      : 0;
+
+  /// Ce que [reglement] a réglé, réparti comme sur le décompte PDF.
+  RepartitionReglement repartition(ReglementArrete reglement) {
+    final eteintes = lignes
+        .where((l) => !l.estCredit && l.chauffeurId == reglement.chauffeurId)
+        .fold(0.0, (s, l) => s + l.montant);
+    // Chacun éteint ses propres créances avant de financer celles des autres :
+    // le surplus est allé aux dettes collectives, puis à autrui.
+    final total = reglement.totalCreancesCompensees;
+    final horsCollectif = total - (reglement.partDettesCollectives ?? 0);
+    final sesDettes = eteintes < horsCollectif ? eteintes : horsCollectif;
+
+    final equipe = [
+      for (final r in reglements)
+        if (r.totalCotisations > 0) r.chauffeurId
+    ];
+    final rang = equipe.indexOf(reglement.chauffeurId);
+    if (perimetre != 'VEHICULE' || rang < 0) {
+      return RepartitionReglement(
+          sesDettes: sesDettes, autres: total - sesDettes);
+    }
+    final nbDettes = {
+      for (final l in lignes)
+        if (l.estCollective) '${l.document}:${l.documentId}',
+      for (final d in dettesCollectivesRestantes) '${d.document}:${d.documentId}',
+    }.length;
+    final (:part, :autres) = RepartitionReglement.partager(
+        total - sesDettes,
+        partEgale(totalCollectifCompense, rang, equipe.length),
+        nbDettes,
+        equipe.length);
+    return RepartitionReglement(
+      sesDettes: sesDettes,
+      partCollective: part,
+      autres: autres,
+      // Seul à avoir cotisé, il ne doit pas pour autant tout ce qui reste.
+      resteCollectif: equipe.length > 1
+          ? partEgale(_resteCollectif, rang, equipe.length)
+          : 0,
+    );
+  }
 
   /// Reste dû des périodes précédentes, repris par cet arrêté.
   double get totalReliquatAnterieur =>

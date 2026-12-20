@@ -35,9 +35,15 @@ class PartDecompte {
   /// Ce que son fonds a éteint sur SES créances.
   final double retenuPourLui;
 
-  /// Sa part des dettes collectives du véhicule. Nulle sur un arrêté ancien,
-  /// qui ne la consigne pas : elle reste alors dans [retenuPourAutrui].
+  /// Sa part des dettes collectives du véhicule : la même pour chaque chauffeur
+  /// qui a cotisé, comme sur le PDF.
   final double partCollective;
+
+  /// Ce qu'un collègue a payé de [partCollective], faute de cotisations.
+  final double aideRecue;
+
+  /// Sa part des dettes collectives laissées ouvertes.
+  final double resteCollectif;
 
   /// Ce que son fonds a éteint sur les créances d'autres chauffeurs du véhicule.
   final double retenuPourAutrui;
@@ -49,6 +55,8 @@ class PartDecompte {
     required this.reglement,
     required this.retenuPourLui,
     required this.partCollective,
+    required this.aideRecue,
+    required this.resteCollectif,
     required this.retenuPourAutrui,
     required this.soldeParAutrui,
   });
@@ -65,20 +73,19 @@ class PartDecompte {
     final sesCreancesEteintes = arrete.lignes
         .where((l) => !l.estCredit && l.chauffeurId == chauffeurId)
         .fold<double>(0, (s, l) => s + l.montant);
-    final double partCollective = reglement?.partDettesCollectives ?? 0;
-    final double retenu =
-        (reglement?.totalCreancesCompensees ?? 0) - partCollective;
-    // Chacun éteint d'abord ses propres créances et ne finance les autres
-    // qu'avec ce qui lui reste. Son fonds a donc couvert les siennes à hauteur
-    // de ce qu'il a retenu ; le surplus est allé à autrui, et ce qu'il n'a pas
-    // couvert de ses créances éteintes, un collègue l'a payé.
-    final pourLui = math.min(retenu, sesCreancesEteintes);
+    // Ce que son fonds n'a pas couvert de ses créances éteintes, un collègue
+    // l'a payé.
+    final repartition = reglement == null
+        ? const RepartitionReglement()
+        : arrete.repartition(reglement);
     return PartDecompte._(
       reglement: reglement,
-      retenuPourLui: pourLui,
-      partCollective: partCollective,
-      retenuPourAutrui: retenu - pourLui,
-      soldeParAutrui: sesCreancesEteintes - pourLui,
+      retenuPourLui: repartition.sesDettes,
+      partCollective: repartition.partCollective,
+      aideRecue: math.max(-repartition.autres, 0),
+      resteCollectif: repartition.resteCollectif,
+      retenuPourAutrui: math.max(repartition.autres, 0),
+      soldeParAutrui: sesCreancesEteintes - repartition.sesDettes,
     );
   }
 
@@ -88,7 +95,10 @@ class PartDecompte {
 
   /// Ce qu'il doit encore sur le périmètre de l'arrêté. Nul sans règlement : le
   /// snapshot ne fige pas ce qui restait à celui qui n'avait rien à arrêter.
-  double? get resteDu => reglement?.reliquatReporte;
+  double? get resteDu => switch (reglement) {
+        final r? => r.reliquatReporte + resteCollectif,
+        null => null,
+      };
 
   /// Ce qu'il devait des périodes précédentes, repris par cet arrêté.
   double get repris => reglement?.reliquatAnterieur ?? 0;
@@ -202,6 +212,9 @@ String composerDecompte(
     if (_significatif(part.partCollective))
       '• Votre part des dettes collectives du véhicule : '
           '${montantRecu(part.partCollective)}',
+    if (_significatif(part.aideRecue))
+      '• Payé pour vous par un collègue sur cette part : '
+          '${montantRecu(part.aideRecue)}',
     if (_significatif(part.retenuPourAutrui))
       '• Retenu pour d\'autres dettes du véhicule : '
           '${montantRecu(part.retenuPourAutrui)}',

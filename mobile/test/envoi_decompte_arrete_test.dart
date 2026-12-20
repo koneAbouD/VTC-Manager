@@ -146,6 +146,13 @@ void main() {
                 partDettesCollectives: 10000,
                 montantNet: 60000,
                 reliquatReporte: 0),
+            ReglementArrete(
+                chauffeurId: 9,
+                totalCotisations: 10000,
+                totalCreancesCompensees: 10000,
+                partDettesCollectives: 10000,
+                montantNet: 0,
+                reliquatReporte: 0),
           ],
         ),
         3,
@@ -159,6 +166,56 @@ void main() {
           contains('• Votre part des dettes collectives du véhicule : '
               '${montantRecu(10000)}'));
     });
+
+    // 20 000 réglés et 4 001 restants à deux ; Koffi n'a que 4 000 de côté.
+    ArreteCompte avecAide({required bool consigne}) => ArreteCompte(
+          perimetre: 'VEHICULE',
+          perimetreId: 4,
+          periodeDebut: DateTime(2026, 8, 1),
+          periodeFin: DateTime(2026, 8, 31),
+          totalRestitue: 0,
+          lignes: const [
+            LigneArrete(
+                document: 'CONTRAVENTION',
+                documentId: 8,
+                montant: 20000,
+                sens: 'DEBIT'),
+          ],
+          reglements: [
+            for (final (id, paye) in [(3, 16000.0), (9, 4000.0)])
+              ReglementArrete(
+                  chauffeurId: id,
+                  totalCotisations: paye,
+                  totalCreancesCompensees: paye,
+                  partDettesCollectives: consigne ? paye : null,
+                  montantNet: 0,
+                  reliquatReporte: 0),
+          ],
+          dettesRestantes: const [
+            DetteRestanteArrete(
+                document: 'CONTRAVENTION', documentId: 8, reste: 4001),
+          ],
+        );
+
+    for (final consigne in [true, false]) {
+      test(
+          'la part collective est égale, l\'aide se lit des deux côtés '
+          '(part ${consigne ? '' : 'non '}consignée)', () {
+        final arrete = avecAide(consigne: consigne);
+        final aya = PartDecompte.de(arrete, 3);
+        final koffi = PartDecompte.de(arrete, 9);
+
+        expect([aya.partCollective, koffi.partCollective], [10000, 10000]);
+        expect([aya.retenuPourAutrui, koffi.retenuPourAutrui], [6000, 0]);
+        expect([aya.aideRecue, koffi.aideRecue], [0, 6000]);
+        expect([aya.resteDu, koffi.resteDu], [2000, 2001]);
+        expect(arrete.totalReliquat, 4001);
+        expect(
+            composerDecompte(arrete, 'Koffi Yao', koffi),
+            contains('• Payé pour vous par un collègue sur cette part : '
+                '${montantRecu(6000)}'));
+      });
+    }
 
     test('le contributeur voit ce qui a été retenu pour lui et pour autrui', () {
       final aya = destinatairesDecompte(arreteVehicule(), contacts).first;

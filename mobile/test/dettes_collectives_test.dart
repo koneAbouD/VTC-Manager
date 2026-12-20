@@ -83,16 +83,20 @@ void main() {
     );
 
     expect(find.text('Dettes collectives'), findsOneWidget);
-    // Koffi donne ses 1 000, Aya complète : le même partage que le serveur.
+    // 3 000 chacun. Koffi n'a que 1 000 : Aya complète, et l'écran le dit.
     expect(find.text('Part de Aya Traoré'), findsOneWidget);
     expect(find.text('Part de Koffi Yao'), findsOneWidget);
     expect(
-        find.text('dont ${CurrencyFormatter.format(5000)} '
+        find.text('dont ${CurrencyFormatter.format(3000)} '
             'pour sa part des dettes collectives'),
+        findsNWidgets(2));
+    expect(
+        find.text('${CurrencyFormatter.format(2000)} de cette part payés par '
+            'un collègue'),
         findsOneWidget);
     expect(
-        find.text('dont ${CurrencyFormatter.format(1000)} '
-            'pour sa part des dettes collectives'),
+        find.text('dont ${CurrencyFormatter.format(2000)} pour les dettes '
+            'd\'autres chauffeurs du véhicule'),
         findsOneWidget);
     expect(
         find.text('Verser ${CurrencyFormatter.format(5000)}'), findsOneWidget);

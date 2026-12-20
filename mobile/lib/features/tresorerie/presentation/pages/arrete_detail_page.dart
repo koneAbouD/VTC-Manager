@@ -83,7 +83,8 @@ class ArreteDetailPage extends ConsumerWidget {
               ],
               const SizedBox(height: 16),
               const _Section('Par chauffeur'),
-              for (final r in a.reglements) _ReglementTile(reglement: r),
+              for (final r in a.reglements)
+                _ReglementTile(reglement: r, repartition: a.repartition(r)),
               // Les mêmes rubriques que le PDF, dans le même ordre.
               for (final (titre, document, sens) in const [
                 ('Cotisations versées', 'COTISATION', 'CREDIT'),
@@ -312,13 +313,13 @@ class _Synthese extends StatelessWidget {
                 aide: 'repris par cet arrêté'),
           _row('Cotisations versées', arrete.totalCotisations, AppColors.dark),
           if (arrete.totalCollectifCompense > 0) ...[
+            _row('− Dettes collectives', arrete.totalCollectifCompense,
+                Colors.orange.shade900,
+                aide: 'partagées à parts égales entre les chauffeurs'),
             _row(
                 '− Dettes individuelles',
                 arrete.totalCompense - arrete.totalCollectifCompense,
                 Colors.orange.shade900),
-            _row('− Dettes collectives', arrete.totalCollectifCompense,
-                Colors.orange.shade900,
-                aide: 'partagées entre les chauffeurs'),
           ] else
             _row('− Dettes réglées avec ces cotisations', arrete.totalCompense,
                 Colors.orange.shade900),
@@ -404,9 +405,11 @@ class _Section extends StatelessWidget {
 
 class _ReglementTile extends StatelessWidget {
   final ReglementArrete reglement;
-  const _ReglementTile({required this.reglement});
+  final RepartitionReglement repartition;
+  const _ReglementTile({required this.reglement, required this.repartition});
   @override
   Widget build(BuildContext context) {
+    final resteDu = reglement.reliquatReporte + repartition.resteCollectif;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -432,13 +435,17 @@ class _ReglementTile extends StatelessWidget {
                         'repris ${CurrencyFormatter.format(reglement.reliquatAnterieur)}',
                       'cotisations ${CurrencyFormatter.format(reglement.totalCotisations)}',
                       'dettes réglées ${CurrencyFormatter.format(reglement.totalCreancesCompensees)}',
-                      if ((reglement.partDettesCollectives ?? 0) > 0)
-                        'dont part collective ${CurrencyFormatter.format(reglement.partDettesCollectives!)}',
+                      if (repartition.partCollective > 0)
+                        'part collective ${CurrencyFormatter.format(repartition.partCollective)}',
+                      if (repartition.autres > 0)
+                        'pour des collègues ${CurrencyFormatter.format(repartition.autres)}',
+                      if (repartition.autres < 0)
+                        'payé par un collègue ${CurrencyFormatter.format(-repartition.autres)}',
                     ].join(' · '),
                     style: TextStyle(fontSize: 11.5, color: AppColors.label)),
-                if (reglement.reliquatReporte > 0)
+                if (resteDu > 0)
                   Text(
-                      'reste dû ${CurrencyFormatter.format(reglement.reliquatReporte)}, '
+                      'reste dû ${CurrencyFormatter.format(resteDu)}, '
                       'reporté sur l\'arrêté suivant',
                       style: TextStyle(fontSize: 11.5, color: Colors.red.shade900)),
               ],
