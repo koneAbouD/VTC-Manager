@@ -84,8 +84,8 @@ class ArreteDecomptePdfRendererTest {
                 ligne(2, TypeDocumentCreance.COTISATION, SensArrete.CREDIT, 3, "2000"))));
 
         String texte = texte(pdf);
-        assertThat(texte).contains("1. Cotisations versées", "mer. 02/09/2026 Jean Kouassi 2 000",
-                "mar. 01/09/2026 Pas de cotisation versée ce jour",
+        assertThat(texte).contains("1. Cotisations versées", "• mer. 02/09/2026 Jean Kouassi 2 000",
+                "• mar. 01/09/2026 Pas de cotisation versée ce jour",
                 "mer. 30/09/2026 Pas de cotisation versée ce jour",
                 "Total des cotisations (2 versements) 4 000");
         // 30 jours : 2 versés, 28 vides.
@@ -231,9 +231,10 @@ class ArreteDecomptePdfRendererTest {
                 "Chauffeur Cotisations – Collectives – Individuelles – Autres = Versé Reste dû",
                 "Jean Kouassi 60 000 10 000 15 000 0 35 000 0",
                 "Awa Traoré 60 000 10 000 0 5 000 45 000 0",
-                // Sans cotisation, Koffi voit quand même ce qu'il doit encore.
-                "Koffi Yao 0 0 0 0 0 1 000",
-                "Total de l'arrêté 120 000 20 000 15 000 5 000 80 000 1 000");
+                // Awa a payé la dette de Koffi : réglée chez lui, en aide reçue.
+                "Koffi Yao 0 0 5 000 -5 000 0 1 000",
+                // 20 000 + 20 000 : ce que le tableau des dettes dit compensé.
+                "Total de l'arrêté 120 000 20 000 20 000 0 80 000 1 000");
     }
 
     @Test
@@ -247,9 +248,9 @@ class ArreteDecomptePdfRendererTest {
         assertThat(texte).containsSubsequence(
                 "07/09/2026 Contravention 55 001 50 000 5 001",
                 "Total des dettes 55 001 50 000 5 001",
-                "Jean Kouassi 60 000 25 000 -15 000 0 2 500",
-                "Awa Traoré 60 000 25 000 15 000 20 000 2 501",
-                "Total de l'arrêté 120 000 50 000 0 20 000 5 001",
+                "Jean Kouassi 60 000 25 000 0 -15 000 0 2 500",
+                "Awa Traoré 60 000 25 000 0 15 000 20 000 2 501",
+                "Total de l'arrêté 120 000 50 000 0 0 20 000 5 001",
                 "l'aide reçue d'un collègue");
         assertThat(texte).doesNotContain("Équipe", "1/2");
     }
@@ -278,7 +279,8 @@ class ArreteDecomptePdfRendererTest {
                 "Cotisations – Antérieures – Collectives – Individuelles – Autres = Versé Reste dû",
                 "Jean Kouassi 60 000 61 000 3 000 0 -4 000 0 0",
                 "Awa Traoré 60 000 2 000 3 000 2 000 9 000 44 000 0",
-                "Total de l'arrêté 120 000 63 000 6 000 2 000 5 000 44 000 0");
+                "Koffi Yao 0 0 0 5 000 -5 000 0 0",
+                "Total de l'arrêté 120 000 63 000 6 000 7 000 0 44 000 0");
     }
 
     @Test
@@ -298,12 +300,19 @@ class ArreteDecomptePdfRendererTest {
                 "Total des dettes 36 000 35 000 1 000",
                 "Chauffeur Cotisations – Individuelles – Autres = Versé Reste dû",
                 "Jean Kouassi 60 000 15 000 10 000 35 000 0",
-                "Sans chauffeur (contraventions) 1 000",
-                "Total de l'arrêté 120 000 15 000 20 000 85 000 1 000");
+                "Awa Traoré 60 000 0 10 000 50 000 0",
+                "Sans chauffeur 0 20 000 -20 000 0 1 000",
+                "Total de l'arrêté 120 000 35 000 0 85 000 1 000");
         assertThat(texte.toLowerCase()).doesNotContain("collective");
 
         a.setPerimetre(PerimetreArrete.CHAUFFEUR);
         assertThat(texte(renderer.renderDecomptePdf(a))).doesNotContain("07/09/2026 Contravention");
+
+        // Rien de réglé : zéro, pas « -0 ».
+        a.setPerimetre(PerimetreArrete.VEHICULE);
+        a.setLignes(List.of(avecReste(collective(3, 7, "0"), "1000")));
+        assertThat(texte(renderer.renderDecomptePdf(a)))
+                .contains("Sans chauffeur 0 0 0 0 1 000").doesNotContain("-0 ");
     }
 
     @Test

@@ -60,12 +60,12 @@ class DecompteArrete {
   final List<DetteDecompte> individuelles;
   final List<PartChauffeur> parts;
 
-  /// Reste dû que personne ne porte, par libellé : sans lui, le total ne
-  /// retomberait pas sur celui des dettes.
-  final Map<String, double> sansPorteur;
+  /// Reste collectif que l'équipe ne peut pas se partager : sans lui, le total
+  /// ne retomberait pas sur celui des dettes.
+  final double resteEquipe;
 
   const DecompteArrete._(this.arrete, this.anterieures, this.collectives,
-      this.individuelles, this.parts, this.sansPorteur);
+      this.individuelles, this.parts, this.resteEquipe);
 
   bool get parVehicule => arrete.perimetre == 'VEHICULE';
 
@@ -89,19 +89,11 @@ class DecompteArrete {
       for (final r in arrete.reglements)
         if (r.totalCotisations > 0) r
     ];
-    final sansPorteur = <String, double>{};
-    if (parVehicule) {
-      for (final d in dettes) {
-        if (d.reste <= 0) continue;
-        if (!d.sansChauffeur && !(d.collective && equipe.length < 2)) continue;
-        sansPorteur.update(
-            d.sansChauffeur
-                ? 'Sans chauffeur (contraventions)'
-                : 'Équipe (dettes collectives)',
-            (v) => v + d.reste,
-            ifAbsent: () => d.reste);
-      }
-    }
+    final resteEquipe = parVehicule && equipe.length < 2
+        ? dettes
+            .where((d) => d.collective)
+            .fold(0.0, (s, d) => s + d.reste)
+        : 0.0;
     final anterieures = <DetteDecompte>[];
     final collectives = <DetteDecompte>[];
     final individuelles = <DetteDecompte>[];
@@ -114,7 +106,7 @@ class DecompteArrete {
       groupe.add(d);
     }
     return DecompteArrete._(arrete, anterieures, collectives, individuelles,
-        _parts(arrete, dettes, equipe, avant, parVehicule), sansPorteur);
+        _parts(arrete, dettes, equipe, avant, parVehicule), resteEquipe);
   }
 
   /// Les lignes compensées et les dettes restantes se recoupent sur une créance
@@ -161,9 +153,10 @@ class DecompteArrete {
       });
   }
 
-  /// Les bénéficiaires, puis les débiteurs sans cotisation. La part collective
-  /// est la même pour tous ceux qui ont cotisé ; ce qu'un collègue a complété se
-  /// lit dans « Autres », en plus chez l'un et en moins chez l'autre.
+  /// Les bénéficiaires, puis les débiteurs sans cotisation. Chaque dette réglée
+  /// se lit chez son débiteur et la part collective est la même pour tous ceux
+  /// qui ont cotisé ; ce qu'un collègue a payé se lit dans « Autres », en plus
+  /// chez l'un et en moins chez l'autre.
   static List<PartChauffeur> _parts(
       ArreteCompte arrete,
       List<DetteDecompte> dettes,
@@ -203,9 +196,8 @@ class DecompteArrete {
     for (final r in arrete.reglements) {
       final id = r.chauffeurId;
       final total = r.totalCreancesCompensees;
-      final sesDettes =
-          math.min(total - (r.partDettesCollectives ?? 0), regle[id] ?? 0.0);
-      final sesAnterieures = math.min(sesDettes, regleAnterieur[id] ?? 0.0);
+      final sesDettes = regle[id] ?? 0.0;
+      final sesAnterieures = regleAnterieur[id] ?? 0.0;
       final rang = parVehicule ? equipe.indexOf(r) : -1;
       final n = equipe.length;
       var partAnterieure =
@@ -235,8 +227,28 @@ class DecompteArrete {
           reste: du));
       noms.remove(id);
     }
-    noms.forEach((id, nom) =>
-        parts.add(PartChauffeur(nommer(id, nom), reste: reste[id] ?? 0)));
+    // Sans cotisation, ce qui a été réglé de ses dettes l'a été par un collègue.
+    noms.forEach((id, nom) {
+      final aide = regle[id] ?? 0.0;
+      final anterieures = regleAnterieur[id] ?? 0.0;
+      parts.add(PartChauffeur(nommer(id, nom),
+          anterieures: anterieures,
+          individuelles: aide - anterieures,
+          autres: 0 - aide,
+          reste: reste[id] ?? 0));
+    });
+    // De même pour les contraventions dont on ne connaît pas le conducteur.
+    final orphelines = dettes.where((d) => d.sansChauffeur);
+    if (orphelines.isNotEmpty) {
+      final aide = orphelines.fold(0.0, (s, d) => s + d.compense);
+      final anterieures =
+          orphelines.where(avant).fold(0.0, (s, d) => s + d.compense);
+      parts.add(PartChauffeur('Sans chauffeur',
+          anterieures: anterieures,
+          individuelles: aide - anterieures,
+          autres: 0 - aide,
+          reste: orphelines.fold(0.0, (s, d) => s + d.reste)));
+    }
     return parts;
   }
 }

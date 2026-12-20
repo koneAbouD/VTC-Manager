@@ -58,6 +58,7 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
     private static final float HAUT = 800;
     private static final float BAS = 60;
     private static final float INTERLIGNE = 14;
+    private static final float RETRAIT_PUCE = 10;
 
     // Colonnes du tableau des dettes.
     private static final float COL_TYPE = 135;
@@ -155,7 +156,10 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         for (Map.Entry<LocalDate, List<LigneArrete>> jour : parJour.entrySet()) {
             if (jour.getValue().isEmpty()) {
                 if (c.saut(INTERLIGNE)) suiteCotisations(c, titre, parVehicule);
-                c.texte(REGULAR, 9.5f, MARGE, jourLibelle(jour.getKey()));
+                c.couleur(Color.GRAY);
+                puce(c);
+                c.couleur(Color.BLACK);
+                c.texte(REGULAR, 9.5f, MARGE + RETRAIT_PUCE, jourLibelle(jour.getKey()));
                 c.couleur(Color.GRAY);
                 c.texte(ITALIQUE, 9, 160, "Pas de cotisation versée ce jour");
                 c.couleur(Color.BLACK);
@@ -164,7 +168,8 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
             }
             for (LigneArrete l : jour.getValue()) {
                 if (c.saut(INTERLIGNE)) suiteCotisations(c, titre, parVehicule);
-                c.texte(REGULAR, 9.5f, MARGE, jourLibelle(jour.getKey()));
+                puce(c);
+                c.texte(REGULAR, 9.5f, MARGE + RETRAIT_PUCE, jourLibelle(jour.getKey()));
                 c.texte(REGULAR, 9.5f, 160, tronquer(tiers(l.getChauffeurNom(),
                         l.getImmatriculation(), parVehicule), 45));
                 c.texteDroite(REGULAR, 9.5f, DROITE, montantFormat.format(montant(l.getMontant())));
@@ -178,13 +183,18 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                 total);
     }
 
+    /** Chaque jour a sa puce, versé ou non : grise quand rien n'a été versé. */
+    private void puce(Curseur c) throws IOException {
+        c.texte(REGULAR, 9.5f, MARGE + 2, "•");
+    }
+
     private void suiteCotisations(Curseur c, String titre, boolean parVehicule) throws IOException {
         c.ligne(BOLD, 10, MARGE, titre + " (suite)");
         enteteCotisations(c, parVehicule);
     }
 
     private void enteteCotisations(Curseur c, boolean parVehicule) throws IOException {
-        c.texte(BOLD, 9.5f, MARGE, "Date");
+        c.texte(BOLD, 9.5f, MARGE + RETRAIT_PUCE, "Date");
         c.texte(BOLD, 9.5f, 160, parVehicule ? "Chauffeur" : "Véhicule");
         c.texteDroite(BOLD, 9.5f, DROITE, "Montant");
         c.y -= 4;
@@ -527,16 +537,11 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         List<ReglementArrete> equipe = equipe(arrete);
         List<Part> parts = parts(arrete, dettes, equipe, debut, parVehicule);
         if (parts.isEmpty()) return;
-        // Ce que personne ne porte n'est le reste d'aucun chauffeur : sans ces
-        // lignes, le total ne retomberait pas sur celui des dettes.
-        Map<String, Double> sansPorteur = new LinkedHashMap<>();
-        if (parVehicule) {
-            dettes.stream()
-                    .filter(d -> d.reste > 0 && (d.sansChauffeur || d.collective && equipe.size() < 2))
-                    .forEach(d -> sansPorteur.merge(d.sansChauffeur ? "Sans chauffeur (contraventions)"
-                            : "Équipe (dettes collectives)", d.reste, Double::sum));
-        }
-        double resteSansPorteur = sansPorteur.values().stream().mapToDouble(Double::doubleValue).sum();
+        // Ce que l'équipe doit sans pouvoir se le partager n'est le reste
+        // d'aucun chauffeur : sans cette ligne, le total ne retomberait pas sur
+        // celui des dettes.
+        double resteEquipe = parVehicule && equipe.size() < 2
+                ? dettes.stream().filter(d -> d.collective).mapToDouble(d -> d.reste).sum() : 0;
         List<Colonne> colonnes = colonnes(parts, arrete.getId() == null ? "= À verser" : "= Versé");
 
         c.y -= 10;
@@ -552,13 +557,13 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
             c.saut(INTERLIGNE);
             rangeeDecompte(c, REGULAR, p, colonnes);
         }
-        for (Map.Entry<String, Double> e : sansPorteur.entrySet()) {
+        if (resteEquipe > 0) {
             c.saut(INTERLIGNE);
-            c.texte(REGULAR, 9.5f, MARGE + 4, e.getKey());
-            c.texteDroite(BOLD, 9.5f, DROITE - 4, montantFormat.format(e.getValue()));
+            c.texte(REGULAR, 9.5f, MARGE + 4, "Équipe (dettes collectives)");
+            c.texteDroite(BOLD, 9.5f, DROITE - 4, montantFormat.format(resteEquipe));
             c.y -= INTERLIGNE + 2;
         }
-        if (parts.size() > 1 || resteSansPorteur > 0) {
+        if (parts.size() > 1 || resteEquipe > 0) {
             c.saut(INTERLIGNE + 4);
             c.bande(FOND_TOTAL);
             rangeeDecompte(c, BOLD, new Part("Total de l'arrêté",
@@ -568,7 +573,7 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                     parts.stream().mapToDouble(Part::individuelles).sum(),
                     parts.stream().mapToDouble(Part::autres).sum(),
                     parts.stream().mapToDouble(Part::verse).sum(),
-                    parts.stream().mapToDouble(Part::reste).sum() + resteSansPorteur), colonnes);
+                    parts.stream().mapToDouble(Part::reste).sum() + resteEquipe), colonnes);
         }
         c.y -= 2;
         c.couleur(Color.GRAY);
@@ -579,7 +584,7 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         }
         if (parts.stream().anyMatch(p -> p.autres < 0)) {
             c.ligne(ITALIQUE, 8.5f, MARGE,
-                    "Un montant négatif est l'aide reçue d'un collègue, faute de cotisations suffisantes pour sa part.");
+                    "Un montant négatif est l'aide reçue d'un collègue, faute de cotisations suffisantes.");
         }
         c.couleur(Color.BLACK);
     }
@@ -587,7 +592,8 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
     private static final float TITRE_COLONNE = 8.5f;
 
     /**
-     * Les déductions nulles pour tous n'ont pas de colonne. Les autres se
+     * Les déductions nulles pour tous n'ont pas de colonne, sauf les
+     * individuelles, que l'on s'attend toujours à lire. Les autres se
      * calent de la droite vers la gauche, chacune à la largeur de son titre,
      * pour laisser au nom toute la place qui reste.
      */
@@ -597,7 +603,8 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         deductions.put("– Collectives", Part::collectives);
         deductions.put("– Individuelles", Part::individuelles);
         deductions.put("– Autres", Part::autres);
-        deductions.values().removeIf(v -> parts.stream().noneMatch(p -> v.applyAsDouble(p) != 0));
+        deductions.entrySet().removeIf(e -> !e.getKey().equals("– Individuelles")
+                && parts.stream().noneMatch(p -> e.getValue().applyAsDouble(p) != 0));
 
         Map<String, ToDoubleFunction<Part>> toutes = new LinkedHashMap<>();
         toutes.put("Cotisations", Part::cotisations);
@@ -627,13 +634,11 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
      * Les bénéficiaires, puis les débiteurs sans cotisation : un chauffeur qui
      * n'a rien déposé doit aussi voir ce qu'il lui reste à payer.
      *
-     * <p>Une dette porte son débiteur, pas le fonds qui l'a réglée. Chacun
-     * servant les siennes avant celles des collègues, ce que son fonds a réglé
-     * au-delà de ses dettes et de sa part collective est allé aux autres.</p>
-     *
-     * <p>La part collective est la même pour tous ceux qui ont cotisé, même si
-     * l'un n'a pas pu la payer entièrement : ce que son collègue a complété se
-     * lit dans « Autres », en plus chez l'un et en moins chez l'autre.</p>
+     * <p>Chaque dette réglée se lit chez son débiteur, quel que soit le fonds
+     * qui l'a payée, et la part collective est la même pour tous ceux qui ont
+     * cotisé : les totaux retombent ainsi sur ceux du tableau des dettes. Ce
+     * qu'un collègue a payé se lit dans « Autres », en plus chez l'un et en
+     * moins chez l'autre.</p>
      *
      * <p>Ce qui reste dû d'une dette collective se divise à parts égales entre
      * ceux qui ont cotisé ; à moins de deux, il reste à l'équipe, pour ne pas
@@ -666,8 +671,8 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
         for (ReglementArrete r : arrete.getReglements()) {
             Long id = r.getChauffeurId();
             double total = montant(r.getTotalCreancesCompensees());
-            double sesDettes = Math.min(total - montant(r.getPartDettesCollectives()), regle.getOrDefault(id, 0.0));
-            double sesAnterieures = Math.min(sesDettes, regleAnterieur.getOrDefault(id, 0.0));
+            double sesDettes = regle.getOrDefault(id, 0.0);
+            double sesAnterieures = regleAnterieur.getOrDefault(id, 0.0);
             int rang = parVehicule ? equipe.indexOf(r) : -1;
             double partAnterieure = rang < 0 ? 0 : partEgale(collectivesAnterieures, rang, equipe.size());
             double partPeriode = rang < 0 ? 0 : partEgale(collectivesPeriode, rang, equipe.size());
@@ -689,8 +694,21 @@ public class ArreteDecomptePdfRenderer implements ArreteDocumentRenderer {
                     autres, montant(r.getMontantNet()), du));
             noms.remove(id);
         }
-        noms.forEach((id, nom) ->
-                parts.add(new Part(nomChauffeur(id, nom), 0, 0, 0, 0, 0, 0, reste.getOrDefault(id, 0.0))));
+        // Sans cotisation, ce qui a été réglé de ses dettes l'a été par un collègue.
+        noms.forEach((id, nom) -> {
+            double aide = regle.getOrDefault(id, 0.0);
+            double anterieures = regleAnterieur.getOrDefault(id, 0.0);
+            parts.add(new Part(nomChauffeur(id, nom), 0, anterieures, 0, aide - anterieures, 0 - aide, 0,
+                    reste.getOrDefault(id, 0.0)));
+        });
+        // De même pour les contraventions dont on ne connaît pas le conducteur.
+        List<Dette> orphelines = dettes.stream().filter(d -> d.sansChauffeur).toList();
+        if (!orphelines.isEmpty()) {
+            double aide = orphelines.stream().mapToDouble(d -> d.compense).sum();
+            double anterieures = orphelines.stream().filter(d -> d.avant(debut)).mapToDouble(d -> d.compense).sum();
+            parts.add(new Part("Sans chauffeur", 0, anterieures, 0, aide - anterieures, 0 - aide, 0,
+                    orphelines.stream().mapToDouble(d -> d.reste).sum()));
+        }
         return parts;
     }
 

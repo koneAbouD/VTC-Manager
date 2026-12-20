@@ -105,10 +105,48 @@ void main() {
     ], [
       [20000, 5000, 5000, 4000, 2000, 4000, 0],
       [3000, 0, 5000, 0, -2000, 0, 6000],
+      // La contravention sans conducteur.
+      [0, 0, 0, 0, 0, 0, 2000],
     ]);
-    expect(d.sansPorteur, {'Sans chauffeur (contraventions)': 2000});
+    expect(d.resteEquipe, 0);
     // Le reste dû des deux tableaux retombe sur le même total.
     expect(d.dettesComptees.fold(0.0, (s, x) => s + x.reste), 8000);
+  });
+
+  test('une dette réglée par un collègue se lit chez celui qui la devait', () {
+    LigneArrete ligne(String doc, int id, int chauffeur, double montant) =>
+        LigneArrete(
+            document: doc,
+            documentId: id,
+            chauffeurId: chauffeur,
+            montant: montant,
+            sens: doc == 'COTISATION' ? 'CREDIT' : 'DEBIT');
+    final d = DecompteArrete.de(ArreteCompte(
+      perimetre: 'VEHICULE',
+      perimetreId: 4,
+      periodeDebut: DateTime(2026, 8, 1),
+      periodeFin: DateTime(2026, 8, 31),
+      totalRestitue: 20000,
+      lignes: [
+        ligne('COTISATION', 1, 3, 100000),
+        ligne('RECETTE', 7, 3, 30000),
+        ligne('RECETTE', 8, 9, 50000),
+      ],
+      reglements: const [
+        ReglementArrete(
+            chauffeurId: 3,
+            totalCotisations: 100000,
+            totalCreancesCompensees: 80000,
+            partDettesCollectives: 0,
+            montantNet: 20000,
+            reliquatReporte: 0),
+      ],
+    ));
+
+    expect([for (final p in d.parts) [p.individuelles, p.autres, p.verse]], [
+      [30000, 50000, 20000],
+      [50000, -50000, 0],
+    ]);
   });
 
   testWidgets('les quatre sections du PDF tiennent sur un téléphone',
@@ -135,7 +173,13 @@ void main() {
     }
     // Août entier, moins les deux jours versés.
     expect(find.text('Pas de cotisation versée ce jour'), findsNWidgets(29));
+    // Une puce par jour, versé ou non.
+    expect(find.text('•'), findsNWidgets(31));
     expect(find.byType(Checkbox), findsNothing);
+    expect(find.text('-0'), findsNothing);
+    // Le total de l'arrêté se lit sans faire défiler le tableau.
+    expect(tester.getRect(find.text('Total de l\'arrêté')).right,
+        lessThanOrEqualTo(360));
     expect(tester.takeException(), isNull);
   });
 }

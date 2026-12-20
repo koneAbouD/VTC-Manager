@@ -149,7 +149,7 @@ void main() {
     // 10 000 − 7 000 de juillet : la contravention passe avant la recette du mois.
     expect(_rangee(tester, '– Antérieures'), ['7 000', '7 000']);
     expect(_rangee(tester, '– Collectives'), ['3 000', '3 000']);
-    expect(find.text('– Individuelles'), findsNothing);
+    expect(_rangee(tester, '– Individuelles'), ['0', '0']);
   });
 
   testWidgets('les dettes postérieures aux cotisations cochées disparaissent',

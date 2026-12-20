@@ -24,6 +24,8 @@ const _libellesDocument = {
 
 const _largeurMontant = 62.0;
 const _largeurCase = 30.0;
+const _largeurPuce = 11.0;
+const _largeurDate = 92.0;
 
 /// Le décompte d'un arrêté à l'écran, sur le modèle du PDF : cotisations jour
 /// par jour, dettes en trois groupes, recettes annulées, décompte par chauffeur.
@@ -105,7 +107,8 @@ class DecompteArreteView extends StatelessWidget {
 
     final n = retenues.length;
     return [
-      _entete('Date', ['Montant'], milieu: _parVehicule ? 'Chauffeur' : 'Véhicule'),
+      _entete('Date', ['Montant'],
+          milieu: _parVehicule ? 'Chauffeur' : 'Véhicule', retrait: _largeurPuce),
       for (final j in jours)
         if (parJour[j]!.isEmpty)
           _ligneCotisation(j, 'Pas de cotisation versée ce jour', null, null)
@@ -124,8 +127,16 @@ class DecompteArreteView extends StatelessWidget {
     return _cochable(
       ligne,
       Row(children: [
+        // Chaque jour a sa puce, versé ou non : grise quand rien n'a été versé.
         SizedBox(
-            width: 92,
+            width: _largeurPuce,
+            child: Text('•',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: vide ? AppColors.hint : AppColors.primary))),
+        SizedBox(
+            width: _largeurDate,
             child: Text(jour == null ? '—' : _jour.format(jour),
                 style: TextStyle(fontSize: 11.5, color: AppColors.dark))),
         Expanded(
@@ -243,7 +254,7 @@ class DecompteArreteView extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
-                width: 92,
+                width: _largeurDate,
                 child: Text(r.date == null ? '—' : _date.format(r.date!),
                     style: TextStyle(fontSize: 11.5, color: AppColors.dark))),
             Expanded(
@@ -269,8 +280,7 @@ class DecompteArreteView extends StatelessWidget {
 
   Widget _decompte(DecompteArrete d) {
     final parts = d.parts;
-    final resteSansPorteur = d.sansPorteur.values.fold(0.0, (s, v) => s + v);
-    final avecTotal = parts.length > 1 || resteSansPorteur > 0;
+    final avecTotal = parts.length > 1 || d.resteEquipe > 0;
     final verse = arrete.id == null ? '= À verser' : '= Versé';
 
     TableRow rangee(String titre, double Function(PartChauffeur) valeur,
@@ -293,10 +303,12 @@ class DecompteArreteView extends StatelessWidget {
       ('– Collectives', (p) => p.collectives),
       ('– Individuelles', (p) => p.individuelles),
       ('– Autres', (p) => p.autres),
-    ].where((l) => parts.any((p) => l.$2(p) != 0));
+      // Toujours là, même nulles : on s'attend à les lire dans le calcul.
+    ].where((l) =>
+        l.$1 == '– Individuelles' || parts.any((p) => l.$2(p) != 0));
 
     final colonnes = parts.length + (avecTotal ? 1 : 0);
-    const libelle = 98.0;
+    const libelle = 88.0;
     final table = Table(
       columnWidths: const {0: FixedColumnWidth(libelle)},
       defaultVerticalAlignment: TableCellVerticalAlignment.middle,
@@ -315,31 +327,31 @@ class DecompteArreteView extends StatelessWidget {
         rangee(verse, (p) => p.verse,
             gras: true, couleur: AppColors.positive, fond: AppColors.grey100),
         rangee('Reste dû', (p) => p.reste,
-            gras: true, couleur: AppColors.error, enPlus: resteSansPorteur),
+            gras: true, couleur: AppColors.error, enPlus: d.resteEquipe),
       ],
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(builder: (context, c) {
-          final largeur = math.max(c.maxWidth, libelle + 68 * colonnes);
+          final largeur = math.max(c.maxWidth, libelle + 52 * colonnes);
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SizedBox(width: largeur, child: table),
           );
         }),
-        for (final e in d.sansPorteur.entries)
+        if (d.resteEquipe > 0)
           _rangeeMontants(
-              Text('dont ${e.key}',
+              Text('dont Équipe (dettes collectives)',
                   style: TextStyle(fontSize: 11, color: AppColors.label)),
-              [e.value]),
+              [d.resteEquipe]),
         _note('Montants en FCFA. Le reste dû est reporté sur l\'arrêté suivant.'),
         if (parts.any((p) => p.autres != 0))
           _note('Autres : ce que ce chauffeur a réglé pour un collègue ou pour '
               'le véhicule.'),
         if (parts.any((p) => p.autres < 0))
           _note('Un montant négatif est l\'aide reçue d\'un collègue, faute de '
-              'cotisations suffisantes pour sa part.'),
+              'cotisations suffisantes.'),
       ],
     );
   }
@@ -350,7 +362,7 @@ class DecompteArreteView extends StatelessWidget {
         maxLines: nom ? 3 : 1,
         textAlign: gauche ? TextAlign.left : TextAlign.right,
         style: TextStyle(
-            fontSize: nom ? 10.5 : 11.5,
+            fontSize: nom ? 9.5 : 11.5,
             fontWeight: gras ? FontWeight.w700 : FontWeight.w500,
             color: couleur ?? AppColors.dark));
     return Padding(
@@ -437,9 +449,10 @@ class DecompteArreteView extends StatelessWidget {
   }
 
   Widget _entete(String premier, List<String> montants,
-      {String? milieu, bool decale = true}) {
+      {String? milieu, bool decale = true, double retrait = 0}) {
     final rangee = Row(children: [
-      if (milieu != null) SizedBox(width: 92, child: _gras(premier)),
+      SizedBox(width: retrait),
+      if (milieu != null) SizedBox(width: _largeurDate, child: _gras(premier)),
       Expanded(child: _gras(milieu ?? premier)),
       for (final m in montants) _cellule(m, gras: true),
     ]);
