@@ -25,6 +25,8 @@ public record ArreteResponse(
         List<ReglementArreteResponse> reglements,
         /** Créances laissées ouvertes, datées jusqu'à la fin de période. */
         List<DetteRestanteArreteResponse> dettesRestantes,
+        /** Ce que chaque chauffeur doit des dettes collectives. Vide sur un arrêté ancien. */
+        List<PartCollectiveResponse> partsCollectives,
         /** Mois de l'arrêté précédent, d'où viennent les dettes antérieures. Null hors décompte ou sans précédent. */
         LocalDate precedentDebut,
         LocalDate precedentFin,

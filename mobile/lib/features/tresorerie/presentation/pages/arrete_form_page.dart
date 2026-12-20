@@ -49,9 +49,6 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
   bool _telechargement = false;
   String? _erreur;
 
-  /// Cotisations retenues (documentId de la ligne de cotisation).
-  final Set<int> _cotisationsChoisies = {};
-
   /// Créances retenues, clé « DOCUMENT:documentId ».
   final Set<String> _creancesChoisies = {};
 
@@ -104,9 +101,6 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
   }
 
   void _toutSelectionner(ArreteCompte apercu) {
-    _cotisationsChoisies
-      ..clear()
-      ..addAll(apercu.lignes.where((l) => l.estCredit).map((l) => l.documentId));
     _creancesChoisies
       ..clear()
       ..addAll(apercu.lignes.where((l) => !l.estCredit).map(_cleCreance));
@@ -117,14 +111,15 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
     if (apercu != null) setState(() => _toutSelectionner(apercu));
   }
 
-  void _toutDecocher() => setState(() {
-        _cotisationsChoisies.clear();
-        _creancesChoisies.clear();
-      });
+  void _toutDecocher() => setState(_creancesChoisies.clear);
 
   // ── Décompte local (le serveur reste l'autorité) ────────────────────────────
 
-  bool _cotChoisie(LigneArrete l) => _cotisationsChoisies.contains(l.documentId);
+  /// Toutes les cotisations versées sont rendues : elles se constatent, elles ne
+  /// se choisissent pas. Pour n'en rendre qu'une partie, on filtre par mois.
+  List<LigneArrete> get _cotisations =>
+      _apercu?.lignes.where((l) => l.estCredit).toList() ?? const [];
+
   bool _creChoisie(LigneArrete l) => _creancesChoisies.contains(_cleCreance(l));
 
   /// La plus ancienne dette d'abord ; l'identifiant départage deux documents du
@@ -144,7 +139,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
   DateTime get _finDuFonds {
     final dates = [
       for (final l in _apercu!.lignes)
-        if (l.estCredit && _cotChoisie(l)) l.dateDocument
+        if (l.estCredit) l.dateDocument
     ].nonNulls;
     if (dates.isEmpty) return _fin;
     final derniere = dates.reduce((a, b) => a.isAfter(b) ? a : b);
@@ -159,7 +154,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
   DateTime get _debutDuFonds {
     final dates = [
       for (final l in _apercu!.lignes)
-        if (l.estCredit && _cotChoisie(l)) l.dateDocument
+        if (l.estCredit) l.dateDocument
     ].nonNulls;
     if (dates.isEmpty) return _debut;
     final premiere = dates.reduce((a, b) => a.isBefore(b) ? a : b);
@@ -170,18 +165,17 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
   /// une case réponde tout de suite. Le serveur reste l'autorité : ce calcul ne
   /// décide de rien, il annonce.
   ///
-  /// Même ordre que lui : les dettes antérieures au premier mois de cotisations
-  /// retenu, puis les dettes collectives, puis les individuelles. Les collectives
-  /// — sur un arrêté par véhicule seulement — se partagent à parts égales, et ce
-  /// qui reste à la fin passe aux dettes des autres chauffeurs du véhicule.
-  /// Reproduire un simple min(fonds, créances) par chauffeur afficherait un net
-  /// que l'arrêté ne verserait pas.
+  /// Même règle que lui : chacun règle ses dettes antérieures, puis sa part des
+  /// dettes collectives — sur un arrêté par véhicule seulement —, puis ses dettes
+  /// individuelles. Ce qui reste lui est versé ; personne ne paie pour un
+  /// collègue. Les parts collectives viennent du serveur, qui sait ce que chacun
+  /// en doit encore.
   ArreteCompte _calculer(ArreteCompte apercu) {
     final parVehicule = widget.perimetre == 'VEHICULE';
     final debut = _debutDuFonds;
     final fin = _finDuFonds;
     final cotisations =
-        apercu.lignes.where((l) => l.estCredit && _cotChoisie(l)).toList();
+        apercu.lignes.where((l) => l.estCredit).toList();
     final dettes = apercu.lignes
         .where((l) => !l.estCredit && !_posterieure(l, fin))
         .toList();
@@ -189,7 +183,8 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
 
     final fonds = <int, double>{
       for (final l in apercu.lignes)
-        if (l.chauffeurId != null) l.chauffeurId!: 0
+        if (l.chauffeurId != null) l.chauffeurId!: 0,
+      for (final p in apercu.partsCollectives) p.chauffeurId: 0,
     };
     for (final l in cotisations) {
       fonds[l.chauffeurId!] = fonds[l.chauffeurId!]! + l.montant;
@@ -208,52 +203,38 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
       }
     }
 
-    // Parts égales entre les fonds disponibles, servis du plus petit au plus
-    // grand : ce que l'un ne peut pas couvrir passe aux suivants. Arrondi au
-    // franc, le dernier prenant le reste — comme le serveur.
-    void partager(LigneArrete l) {
-      final cle = _cleCreance(l);
-      final ids = [
-        for (final e in dispo.entries)
-          if (e.value > 0) e.key
-      ]..sort((a, b) {
-          final parFonds = dispo[a]!.compareTo(dispo[b]!);
-          return parFonds != 0 ? parFonds : a.compareTo(b);
-        });
-      for (final (i, id) in ids.indexed) {
-        final du = reste[cle]!;
-        final restants = ids.length - i;
-        final part = math.min(
-            dispo[id]!, restants == 1 ? du : (du / restants).floorToDouble());
-        dispo[id] = dispo[id]! - part;
-        collectif[id] = collectif[id]! + part;
-        reste[cle] = du - part;
+    final collectives = [
+      if (parVehicule)
+        for (final l in dettes)
+          if (l.estCollective) l
+    ]..sort(_parAnteriorite);
+    final parts = <PartCollective>[];
+
+    // Sa part des dettes collectives [choisies], autant que son fonds le permet.
+    void regler(int id, Iterable<LigneArrete> choisies) {
+      for (final l in choisies) {
+        final cle = _cleCreance(l);
+        for (final p in apercu.partsCollectives) {
+          if (p.chauffeurId != id || '${p.document}:${p.documentId}' != cle) {
+            continue;
+          }
+          final montant = _creChoisie(l) ? math.min(dispo[id]!, p.du) : 0.0;
+          dispo[id] = dispo[id]! - montant;
+          collectif[id] = collectif[id]! + montant;
+          reste[cle] = reste[cle]! - montant;
+          parts.add(p.reglee(montant));
+        }
       }
     }
 
     bool anterieure(LigneArrete l) => l.dateDocument?.isBefore(debut) ?? false;
     Iterable<LigneArrete> cellesDe(int id) =>
         dettes.where((l) => l.chauffeurId == id);
-    final collectives = [
-      if (parVehicule)
-        for (final l in dettes)
-          if (l.estCollective && _creChoisie(l)) l
-    ]..sort(_parAnteriorite);
-
     for (final id in fonds.keys) {
       imputer(id, cellesDe(id).where(anterieure));
-    }
-    collectives.where(anterieure).forEach(partager);
-    collectives.where((l) => !anterieure(l)).forEach(partager);
-    for (final id in fonds.keys) {
+      regler(id, collectives.where(anterieure));
+      regler(id, collectives.where((l) => !anterieure(l)));
       imputer(id, cellesDe(id));
-    }
-    if (parVehicule) {
-      final desChauffeurs = dettes.where((l) => !l.estCollective).toList()
-        ..sort(_parAnteriorite);
-      for (final id in fonds.keys) {
-        imputer(id, desChauffeurs);
-      }
     }
 
     final noms = {
@@ -293,6 +274,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
                 reliquatReporte: cellesDe(id)
                     .fold(0.0, (s, l) => s + reste[_cleCreance(l)]!)),
       ],
+      partsCollectives: parts,
       // Un arrêté par chauffeur ne règle pas les dettes collectives : elles ne
       // sont pas dans ses lignes, mais le décompte les rappelle.
       dettesRestantes: [
@@ -307,7 +289,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
     );
   }
 
-  bool get _peutValider => _cotisationsChoisies.isNotEmpty;
+  bool get _peutValider => _cotisations.isNotEmpty;
 
   /// Vrai quand l'écran ne montre que des créances : rien à restituer, et le
   /// bouton doit le dire plutôt que réclamer une sélection impossible.
@@ -315,15 +297,9 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
       _apercu != null && _apercu!.lignes.every((l) => !l.estCredit);
 
   void _basculer(LigneArrete l, bool coche) => setState(() {
-        if (l.estCredit) {
-          coche
-              ? _cotisationsChoisies.add(l.documentId)
-              : _cotisationsChoisies.remove(l.documentId);
-        } else {
-          coche
-              ? _creancesChoisies.add(_cleCreance(l))
-              : _creancesChoisies.remove(_cleCreance(l));
-        }
+        coche
+            ? _creancesChoisies.add(_cleCreance(l))
+            : _creancesChoisies.remove(_cleCreance(l));
       });
 
   /// Créances cochées, au format attendu par le serveur.
@@ -347,7 +323,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
                 perimetreId: widget.perimetreId,
                 periodeDebut: _debut,
                 periodeFin: _fin,
-                cotisationIds: _cotisationsChoisies.toList(),
+                cotisationIds: [for (final l in _cotisations) l.documentId],
                 creances: _creancesSelection,
               );
       final nom = widget.libelle.replaceAll(RegExp(r'[^\w-]+'), '_');
@@ -381,7 +357,7 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
             periodeDebut: _debut,
             periodeFin: _fin,
             modePaiement: _mode,
-            cotisationIds: _cotisationsChoisies.toList(),
+            cotisationIds: [for (final l in _cotisations) l.documentId],
             creances: creances,
           );
       // L'arrêté touche les créances, les cotisations et une caisse : tout ce
@@ -509,10 +485,11 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
                 AppColors.label,
                 AppColors.headerButton)
           else ...[
+            if (apercu.lignes.any((l) => !l.estCredit))
             Row(
               children: [
                 Expanded(
-                  child: Text('Lignes à restituer / compenser',
+                  child: Text('Dettes à compenser',
                       style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
@@ -538,8 +515,15 @@ class _ArreteFormPageState extends ConsumerState<ArreteFormPage> {
             DecompteArreteView(
               arrete: decompte!,
               selection: SelectionDecompte(
-                  lignes: apercu.lignes,
-                  estCochee: (l) => l.estCredit ? _cotChoisie(l) : _creChoisie(l),
+                  // Sans conducteur connu, personne ne la règle : rien à cocher.
+                  lignes: [
+                    for (final l in apercu.lignes)
+                      if (!l.estCredit &&
+                          !apercu.estSansChauffeur(
+                              l.document, l.documentId, l.chauffeurId))
+                        l
+                  ],
+                  estCochee: _creChoisie,
                   basculer: _basculer),
             ),
             const SizedBox(height: 8),

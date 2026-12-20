@@ -3,6 +3,7 @@ package com.tmk.vtcmanager.application.usecases.arrete;
 import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.DetteRestanteArrete;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
@@ -201,13 +202,10 @@ public class ArreterCompteUseCase {
 
         // Compensation des créances (au débit), par antériorité, cash-neutre.
         //
-        // Cumulée par document, et non prise bénéficiaire par bénéficiaire : sur
-        // un arrêté par véhicule, les fonds de deux chauffeurs peuvent couvrir la
-        // même créance, et deux encaissements pour un seul document se liraient
-        // comme deux versements du chauffeur. La ligne porte le débiteur de la
-        // créance — c'est sa dette qui s'éteint ; ce que chaque fonds y a mis se
-        // lit dans le règlement de son propriétaire, dont le net a baissé
-        // d'autant.
+        // Cumulée par document, et non prise bénéficiaire par bénéficiaire :
+        // plusieurs chauffeurs règlent leur part d'une même dette collective, et
+        // deux encaissements pour un seul document se liraient comme deux
+        // versements.
         for (DecompteBeneficiaire.Allocation alloc
                 : CalculerCompteCourantUseCase.compensationsCumulees(decomptes)) {
             LigneCreance creance = alloc.getCreance();
@@ -262,6 +260,12 @@ public class ArreterCompteUseCase {
         if (dettes != null && !dettes.isEmpty()) {
             dettes.forEach(d -> d.setArreteId(arreteId));
             arreteCompteRepository.enregistrerDettesRestantes(dettes);
+        }
+
+        List<PartCollective> parts = CalculerCompteCourantUseCase.partsCollectives(tousDecomptes);
+        if (!parts.isEmpty()) {
+            parts.forEach(p -> p.setArreteId(arreteId));
+            arreteCompteRepository.enregistrerPartsCollectives(parts);
         }
 
         return arreteCompteRepository.findById(arreteId).orElse(entete);

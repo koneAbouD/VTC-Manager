@@ -3,6 +3,7 @@ package com.tmk.vtcmanager.application.usecases.arrete;
 import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.DetteRestanteArrete;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
@@ -168,13 +169,8 @@ public class GetArreteDecompteUseCase {
         return sansChauffeur;
     }
 
-    /** Même règle que la vue des créances : collectif suppose le réglage et une équipe. */
     private boolean contraventionsIndividuelles(Long vehiculeId) {
-        return vehiculeRepository.findById(vehiculeId)
-                .map(v -> v.getConditionTravail() == null
-                        || Boolean.FALSE.equals(v.getConditionTravail().getContraventionsCollectives())
-                        || v.getConditionTravail().getNbChauffeurs() <= 1)
-                .orElse(false);
+        return vehiculeRepository.findById(vehiculeId).map(Vehicule::contraventionsIndividuelles).orElse(false);
     }
 
     /**
@@ -193,6 +189,9 @@ public class GetArreteDecompteUseCase {
         }
         for (DetteRestanteArrete d : arrete.getDettesRestantes()) {
             nom.apply(d.getChauffeurId()).ifPresent(d::setChauffeurNom);
+        }
+        for (PartCollective p : arrete.getPartsCollectives()) {
+            nom.apply(p.getChauffeurId()).ifPresent(p::setChauffeurNom);
         }
         for (ReglementArrete r : arrete.getReglements()) {
             nom.apply(r.getChauffeurId()).ifPresent(r::setChauffeurNom);

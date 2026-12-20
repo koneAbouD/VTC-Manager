@@ -1,5 +1,6 @@
 package com.tmk.vtcmanager.application.usecases.arrete;
 
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.cotisation.LigneCotisation;
 import com.tmk.vtcmanager.application.domain.finance.LigneCreance;
 import lombok.Getter;
@@ -47,24 +48,18 @@ public class DecompteBeneficiaire {
      * de la période : le reliquat des périodes précédentes, repris ici.
      */
     private final BigDecimal reliquatAnterieur;
-    /**
-     * Ce que cet arrêté éteint sur SES créances, d'où que vienne l'argent.
-     *
-     * <p>Distinct de {@link #totalCompense}, qui dit ce que SON fonds a éteint —
-     * chez lui ou, sur un arrêté par véhicule, chez un autre chauffeur. Un
-     * chauffeur sans dépôt dont la dette est soldée par le fonds d'un collègue a
-     * ici un montant et zéro partout ailleurs : sans ce chiffre, son décompte
-     * passerait pour vide et sa créance disparaîtrait de l'écran au moment même
-     * où l'arrêté s'apprête à l'éteindre.</p>
-     */
+    /** Ce que cet arrêté éteint sur ses créances propres, hors dettes collectives. */
     private final BigDecimal compenseSurSesCreances;
+    /** Sa part de chaque dette collective du véhicule, réglée ou non. */
+    private final List<PartCollective> partsCollectives;
 
     public DecompteBeneficiaire(Long chauffeurId, String chauffeurNom,
                                 List<LigneCotisation> cotisations, BigDecimal fond,
                                 List<LigneCreance> creances, List<LigneCreance> creancesOuvertes,
                                 List<Allocation> allocations,
                                 BigDecimal totalCompense, BigDecimal net, BigDecimal reliquat,
-                                BigDecimal reliquatAnterieur, BigDecimal compenseSurSesCreances) {
+                                BigDecimal reliquatAnterieur, BigDecimal compenseSurSesCreances,
+                                List<PartCollective> partsCollectives) {
         this.chauffeurId = chauffeurId;
         this.chauffeurNom = chauffeurNom;
         this.cotisations = cotisations;
@@ -77,12 +72,14 @@ public class DecompteBeneficiaire {
         this.reliquat = reliquat;
         this.reliquatAnterieur = reliquatAnterieur;
         this.compenseSurSesCreances = compenseSurSesCreances;
+        this.partsCollectives = partsCollectives;
     }
 
     /** Vrai s'il y a quelque chose à montrer : un fonds, une compensation ou un reste dû. */
     public boolean estNonVide() {
         return fond.signum() > 0 || !allocations.isEmpty() || reliquat.signum() > 0
-                || compenseSurSesCreances.signum() > 0;
+                || compenseSurSesCreances.signum() > 0
+                || partsCollectives.stream().anyMatch(p -> p.reste().signum() > 0);
     }
 
     /**

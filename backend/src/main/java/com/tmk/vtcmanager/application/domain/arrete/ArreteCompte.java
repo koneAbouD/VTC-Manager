@@ -63,6 +63,13 @@ public class ArreteCompte {
     /** Créances laissées ouvertes, datées jusqu'à la fin de période : le détail du reste dû. */
     @Builder.Default
     private List<DetteRestanteArrete> dettesRestantes = new ArrayList<>();
+    /**
+     * Ce que chaque chauffeur devait des dettes collectives et en a réglé. Vide
+     * sur les arrêtés antérieurs à cette donnée : la part y était égale pour
+     * tous ceux qui avaient cotisé, un collègue complétant au besoin.
+     */
+    @Builder.Default
+    private List<PartCollective> partsCollectives = new ArrayList<>();
 
     /**
      * Premier jour du mois de début : un arrêté couvre des mois entiers. Les

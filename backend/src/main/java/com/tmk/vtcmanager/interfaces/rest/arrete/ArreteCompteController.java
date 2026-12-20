@@ -16,6 +16,7 @@ import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.ChauffeurArreteRes
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.CompteCourantResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.DetteRestanteArreteResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.LigneArreteResponse;
+import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.PartCollectiveResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.RecetteAnnuleeResponse;
 import com.tmk.vtcmanager.interfaces.rest.arrete.dto.response.ReglementArreteResponse;
 import com.tmk.vtcmanager.interfaces.rest.common.AnnulationRequest;
@@ -213,6 +214,11 @@ public class ArreteCompteController {
                         .map(d -> new DetteRestanteArreteResponse(d.getDocument(), d.getDocumentId(),
                                 d.getChauffeurId(), d.getChauffeurNom(), d.getVehiculeId(), d.getImmatriculation(),
                                 d.getDateDocument(), d.getMontantDu(), d.getReste()))
+                        .toList(),
+                a.getPartsCollectives().stream()
+                        .map(p -> new PartCollectiveResponse(p.getDocument(), p.getDocumentId(),
+                                p.getChauffeurId(), p.getChauffeurNom(), p.getDu(),
+                                p.getDuFerme() != null ? p.getDuFerme() : p.getDu(), p.getRegle()))
                         .toList(),
                 a.getPrecedent() != null ? a.getPrecedent().debutMois() : null,
                 a.getPrecedent() != null ? a.getPrecedent().finMois() : null,

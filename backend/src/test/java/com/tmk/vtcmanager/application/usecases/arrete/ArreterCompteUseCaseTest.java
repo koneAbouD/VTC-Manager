@@ -112,7 +112,9 @@ class ArreterCompteUseCaseTest {
                 .thenReturn("ARR-2026-000001");
 
         CalculerCompteCourantUseCase calculer = new CalculerCompteCourantUseCase(
-                ligneCotisationRepository, creanceRepository, chauffeurRepository);
+                ligneCotisationRepository, creanceRepository, chauffeurRepository,
+                mock(com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository.class),
+                arreteCompteRepository);
         useCase = new ArreterCompteUseCase(calculer, arreteCompteRepository, ligneCotisationRepository,
                 ligneRecetteRepository, encaissementRepository, lignePenaliteRepository,
                 encaissementPenaliteRepository, contraventionRepository, operationFinanciereRepository,
@@ -517,11 +519,10 @@ class ArreterCompteUseCaseTest {
     }
 
     @Test
-    @DisplayName("Sur un véhicule, le fonds d'un chauffeur solde la dette d'un autre")
-    void vehicule_mutualise_le_fonds_entre_chauffeurs() {
-        // Ali a déposé 100 et ne doit rien ; Ibrahim doit 30 sans avoir déposé.
-        // L'arrêté du véhicule éteint la dette d'Ibrahim avec le dépôt d'Ali,
-        // qui ne repart qu'avec 70.
+    @DisplayName("Sur un véhicule, le fonds paie la contravention collective, pas la dette du collègue")
+    void vehicule_chacun_ses_dettes() {
+        // Ali a déposé 100 ; Ibrahim doit 30 sans avoir déposé. Ali règle la
+        // contravention de l'équipe et repart avec 60 : la dette d'Ibrahim reste.
         Long ibrahim = 2L;
         LigneCreance detteIbrahim = LigneCreance.builder()
                 .document(TypeDocumentCreance.RECETTE).documentId(200L)
@@ -539,7 +540,16 @@ class ArreterCompteUseCaseTest {
                     ? List.of(cotisation(BigDecimal.valueOf(100)))
                     : List.of();
         });
-        when(creanceRepository.getLignesCreanceParVehicule(VEHICULE)).thenReturn(List.of(detteIbrahim));
+        LigneCreance contravention = LigneCreance.builder()
+                .document(TypeDocumentCreance.CONTRAVENTION).documentId(900L).vehiculeId(VEHICULE)
+                .dateReference(LocalDate.of(2026, 6, 12))
+                .montantDu(BigDecimal.valueOf(40)).montantRegle(BigDecimal.ZERO)
+                .restant(BigDecimal.valueOf(40)).build();
+        when(contraventionRepository.findById(900L)).thenReturn(Optional.of(
+                com.tmk.vtcmanager.application.domain.contravention.Contravention.builder()
+                        .id(900L).montant(BigDecimal.valueOf(40)).build()));
+        when(creanceRepository.getLignesCreanceParVehicule(VEHICULE))
+                .thenReturn(List.of(detteIbrahim, contravention));
         when(creanceRepository.getLignesCreance(ibrahim)).thenReturn(List.of(detteIbrahim));
         when(creanceRepository.getLignesCreance(CHAUFFEUR)).thenReturn(List.of());
         when(compteTresorerieResolver.resoudre(any(), eq(ModePaiement.ESPECES))).thenReturn(5L);
@@ -550,33 +560,28 @@ class ArreterCompteUseCaseTest {
         ArgumentCaptor<OperationFinanciere> ops = ArgumentCaptor.forClass(OperationFinanciere.class);
         verify(operationFinanciereRepository, org.mockito.Mockito.times(2)).save(ops.capture());
 
-        // La compensation est imputée au débiteur : c'est SA recette qui rentre,
-        // même si l'argent vient du dépôt d'Ali.
-        OperationFinanciere compensation = ops.getAllValues().stream()
-                .filter(o -> "ENCAISSEMENT_RECETTES".equals(o.getCategorie().getCode()))
-                .findFirst().orElseThrow();
-        assertThat(compensation.getMontant()).isEqualByComparingTo("30");
-        assertThat(compensation.getCompteTresorerieId()).isNull(); // toujours cash-neutre
-        assertThat(compensation.getChauffeur().getId()).isEqualTo(ibrahim);
+        assertThat(ops.getAllValues()).extracting(o -> o.getCategorie().getCode(), o -> o.getMontant().intValue())
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("CONTRAVENTION_REMBOURSEMENT", 40),
+                        org.assertj.core.groups.Tuple.tuple("RESTITUTION_COTISATIONS", 60));
+        verify(ligneRecetteRepository, org.mockito.Mockito.never()).recalculerDepuisEncaissements(200L);
 
-        // Le versement, lui, va au propriétaire du fonds, amputé de ce qu'il a financé.
-        OperationFinanciere decaissement = ops.getAllValues().stream()
-                .filter(o -> "RESTITUTION_COTISATIONS".equals(o.getCategorie().getCode()))
-                .findFirst().orElseThrow();
-        assertThat(decaissement.getMontant()).isEqualByComparingTo("70");
-        assertThat(decaissement.getChauffeur().getId()).isEqualTo(CHAUFFEUR);
-
-        // Une seule écriture sur la recette : deux se liraient comme deux versements.
-        verify(ligneRecetteRepository, org.mockito.Mockito.times(1))
-                .recalculerDepuisEncaissements(200L);
+        // Sa part est consignée : l'arrêté suivant saura ce qu'il a payé.
+        ArgumentCaptor<List<com.tmk.vtcmanager.application.domain.arrete.PartCollective>> parts =
+                ArgumentCaptor.forClass(List.class);
+        verify(arreteCompteRepository).enregistrerPartsCollectives(parts.capture());
+        assertThat(parts.getValue()).singleElement().satisfies(p -> {
+            assertThat(p.getArreteId()).isEqualTo(1L);
+            assertThat(p.getChauffeurId()).isEqualTo(CHAUFFEUR);
+            assertThat(p.getRegle()).isEqualByComparingTo("40");
+        });
 
         ArgumentCaptor<List<ReglementArrete>> reglements = ArgumentCaptor.forClass(List.class);
         verify(arreteCompteRepository).enregistrerReglements(reglements.capture());
         assertThat(reglements.getValue()).singleElement().satisfies(r -> {
             assertThat(r.getChauffeurId()).isEqualTo(CHAUFFEUR);
             assertThat(r.getTotalCotisations()).isEqualByComparingTo("100");
-            assertThat(r.getTotalCreancesCompensees()).isEqualByComparingTo("30");
-            assertThat(r.getMontantNet()).isEqualByComparingTo("70");
+            assertThat(r.getTotalCreancesCompensees()).isEqualByComparingTo("40");
+            assertThat(r.getMontantNet()).isEqualByComparingTo("60");
         });
     }
 }

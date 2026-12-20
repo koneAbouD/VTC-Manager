@@ -6,7 +6,7 @@ import 'package:vtc_manager/features/tresorerie/domain/entities/compte_courant.d
 import 'package:vtc_manager/features/tresorerie/domain/entities/decompte_arrete.dart';
 import 'package:vtc_manager/features/tresorerie/presentation/widgets/decompte_arrete_view.dart';
 
-/// Un arrêté tel que le serveur le sert : Aya complète la part de Koffi, une
+/// Un arrêté ancien, sans le détail des parts : Aya complète la part de Koffi, une
 /// dette de juillet, une contravention sans conducteur, une recette annulée.
 ArreteCompte arreteExemple() {
   Map<String, dynamic> ligne(String doc, int id, int? chauffeur, String date,
@@ -104,11 +104,10 @@ void main() {
           p.verse, p.reste]
     ], [
       [20000, 5000, 5000, 4000, 2000, 4000, 0],
-      [3000, 0, 5000, 0, -2000, 0, 6000],
+      [3000, 0, 5000, 6000, -2000, 0, 6000],
       // La contravention sans conducteur.
-      [0, 0, 0, 0, 0, 0, 2000],
+      [0, 0, 0, 2000, 0, 0, 2000],
     ]);
-    expect(d.resteEquipe, 0);
     // Le reste dû des deux tableaux retombe sur le même total.
     expect(d.dettesComptees.fold(0.0, (s, x) => s + x.reste), 8000);
   });
@@ -149,6 +148,68 @@ void main() {
     ]);
   });
 
+  test('chacun ses dettes et sa moitié des collectives', () {
+    LigneArrete ligne(String doc, int id, int? chauffeur, double montant,
+            [double reste = 0]) =>
+        LigneArrete(
+            document: doc,
+            documentId: id,
+            chauffeurId: chauffeur,
+            montant: montant,
+            resteApres: reste,
+            sens: doc == 'COTISATION' ? 'CREDIT' : 'DEBIT');
+    PartCollective part(int chauffeur, double regle) => PartCollective(
+        document: 'CONTRAVENTION',
+        documentId: 900,
+        chauffeurId: chauffeur,
+        du: 17500,
+        duFerme: 17500,
+        regle: regle);
+    final arrete = ArreteCompte(
+      perimetre: 'VEHICULE',
+      perimetreId: 4,
+      periodeDebut: DateTime(2026, 11, 1),
+      periodeFin: DateTime(2026, 11, 30),
+      totalRestitue: 270,
+      lignes: [
+        ligne('COTISATION', 1, 3, 19830),
+        ligne('COTISATION', 2, 9, 18770),
+        ligne('RECETTE', 10, 3, 17000, 43000),
+        ligne('CONTRAVENTION', 900, null, 20330, 14670),
+        ligne('RECETTE', 11, 9, 1000),
+      ],
+      reglements: const [
+        ReglementArrete(
+            chauffeurId: 3,
+            totalCotisations: 19830,
+            totalCreancesCompensees: 19830,
+            partDettesCollectives: 2830,
+            montantNet: 0,
+            reliquatReporte: 43000),
+        ReglementArrete(
+            chauffeurId: 9,
+            totalCotisations: 18770,
+            totalCreancesCompensees: 18500,
+            partDettesCollectives: 17500,
+            montantNet: 270,
+            reliquatReporte: 0),
+      ],
+      partsCollectives: [part(3, 2830), part(9, 17500)],
+    );
+
+    expect([
+      for (final p in DecompteArrete.de(arrete).parts)
+        [p.cotisations, p.collectives, p.individuelles, p.autres, p.verse, p.reste]
+    ], [
+      [19830, 17500, 60000, 0, 0, 57670],
+      [18770, 17500, 1000, 0, 270, 0],
+    ]);
+    // Le message WhatsApp reprend les mêmes montants.
+    final r = arrete.repartition(arrete.reglements.first);
+    expect([r.sesDettes, r.partCollective, r.autres, r.resteCollectif],
+        [17000, 2830, 0, 14670]);
+  });
+
   testWidgets('les quatre sections du PDF tiennent sur un téléphone',
       (tester) async {
     tester.view.physicalSize = const Size(360, 3000);
@@ -173,8 +234,13 @@ void main() {
     }
     // Août entier, moins les deux jours versés.
     expect(find.text('Pas de cotisation versée ce jour'), findsNWidgets(29));
-    // Une puce par jour, versé ou non.
-    expect(find.text('•'), findsNWidgets(31));
+    // Une coche par cotisation versée, une croix par jour vide, sur une ligne.
+    expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+    expect(find.byIcon(Icons.cancel), findsNWidgets(29));
+    for (final e
+        in find.text('Pas de cotisation versée ce jour').evaluate().take(1)) {
+      expect(e.size!.height, lessThan(20));
+    }
     expect(find.byType(Checkbox), findsNothing);
     expect(find.text('-0'), findsNothing);
     // Le total de l'arrêté se lit sans faire défiler le tableau.

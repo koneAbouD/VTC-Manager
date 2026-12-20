@@ -7,7 +7,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../domain/entities/compte_courant.dart';
 import '../../domain/entities/decompte_arrete.dart';
 
-/// Les lignes que l'écran de saisie laisse cocher dans le décompte.
+/// Les dettes que l'écran de saisie laisse cocher dans le décompte.
 class SelectionDecompte {
   final List<LigneArrete> lignes;
   final bool Function(LigneArrete) estCochee;
@@ -24,7 +24,7 @@ const _libellesDocument = {
 
 const _largeurMontant = 62.0;
 const _largeurCase = 30.0;
-const _largeurPuce = 11.0;
+const _largeurEtat = 20.0;
 const _largeurDate = 92.0;
 
 /// Le décompte d'un arrêté à l'écran, sur le modèle du PDF : cotisations jour
@@ -34,7 +34,7 @@ const _largeurDate = 92.0;
 /// d'une dette tiennent sous son type, et le décompte met les chauffeurs en
 /// colonnes — l'opération s'y lit de haut en bas.
 ///
-/// Avec une [selection], les lignes se cochent ; [arrete] est alors ce que la
+/// Avec une [selection], les dettes se cochent ; [arrete] est alors ce que la
 /// sélection donne.
 class DecompteArreteView extends StatelessWidget {
   final ArreteCompte arrete;
@@ -79,13 +79,9 @@ class DecompteArreteView extends StatelessWidget {
   /// Chaque jour de la période, versé ou non : c'est le jour vide que le
   /// chauffeur conteste.
   List<Widget> _cotisations() {
-    final lignes = [
-      for (final l in selection?.lignes ?? arrete.lignes)
-        if (l.estCredit) l
-    ];
+    final lignes = arrete.lignes.where((l) => l.estCredit).toList();
     if (lignes.isEmpty) return [_vide('Aucune cotisation sur la période.')];
 
-    final retenues = arrete.lignes.where((l) => l.estCredit).toList();
     final parJour = <DateTime?, List<LigneArrete>>{};
     for (final l in lignes) {
       final d = l.dateDocument;
@@ -93,7 +89,7 @@ class DecompteArreteView extends StatelessWidget {
           .add(l);
     }
     // Sans cotisation retenue, la période est celle demandée : parfois un siècle.
-    if (retenues.any((l) => l.dateDocument != null)) {
+    if (lignes.any((l) => l.dateDocument != null)) {
       final fin = arrete.finMois;
       for (var j = arrete.debutMois;
           !j.isAfter(fin);
@@ -105,43 +101,47 @@ class DecompteArreteView extends StatelessWidget {
     final jours = parJour.keys.toList()
       ..sort((a, b) => (a ?? loin).compareTo(b ?? loin));
 
-    final n = retenues.length;
+    final n = lignes.length;
     return [
       _entete('Date', ['Montant'],
-          milieu: _parVehicule ? 'Chauffeur' : 'Véhicule', retrait: _largeurPuce),
+          milieu: _parVehicule ? 'Chauffeur' : 'Véhicule',
+          decale: false,
+          retrait: _largeurEtat),
       for (final j in jours)
         if (parJour[j]!.isEmpty)
-          _ligneCotisation(j, 'Pas de cotisation versée ce jour', null, null)
+          _ligneCotisation(j, 'Pas de cotisation versée ce jour', null)
         else
           for (final l in parJour[j]!)
             _ligneCotisation(
-                j, _tiers(l.chauffeurNom, l.immatriculation), l.montant, l),
+                j, _tiers(l.chauffeurNom, l.immatriculation), l.montant),
       _total('Total des cotisations ($n versement${n > 1 ? 's' : ''})',
-          [retenues.fold(0.0, (s, l) => s + l.montant)]),
+          [lignes.fold(0.0, (s, l) => s + l.montant)]),
     ];
   }
 
-  Widget _ligneCotisation(
-      DateTime? jour, String tiers, double? montant, LigneArrete? ligne) {
+  /// Une ligne par cotisation : coche verte quand elle est versée, croix rouge
+  /// quand le jour est vide. C'est un constat, rien ne s'y coche.
+  Widget _ligneCotisation(DateTime? jour, String tiers, double? montant) {
     final vide = montant == null;
-    return _cochable(
-      ligne,
-      Row(children: [
-        // Chaque jour a sa puce, versé ou non : grise quand rien n'a été versé.
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
         SizedBox(
-            width: _largeurPuce,
-            child: Text('•',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: vide ? AppColors.hint : AppColors.primary))),
+            width: _largeurEtat,
+            child: Align(
+                alignment: Alignment.centerLeft,
+                child: Icon(vide ? Icons.cancel : Icons.check_circle,
+                    size: 14,
+                    semanticLabel: vide ? 'Non versée' : 'Versée',
+                    color: vide ? AppColors.error : AppColors.positive))),
         SizedBox(
             width: _largeurDate,
-            child: Text(jour == null ? '—' : _jour.format(jour),
-                style: TextStyle(fontSize: 11.5, color: AppColors.dark))),
+            child: _uneLigne(jour == null ? '—' : _jour.format(jour),
+                TextStyle(fontSize: 11.5, color: AppColors.dark))),
         Expanded(
-            child: Text(tiers,
-                style: TextStyle(
+            child: _uneLigne(
+                tiers,
+                TextStyle(
                     fontSize: vide ? 11 : 11.5,
                     fontStyle: vide ? FontStyle.italic : null,
                     color: vide ? AppColors.hint : AppColors.dark))),
@@ -149,6 +149,12 @@ class DecompteArreteView extends StatelessWidget {
       ]),
     );
   }
+
+  /// Un texte trop long rapetisse plutôt que de passer à la ligne.
+  Widget _uneLigne(String texte, TextStyle style) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(texte, maxLines: 1, style: style));
 
   // ── 2. Dettes ─────────────────────────────────────────────────────────────
 
@@ -280,11 +286,11 @@ class DecompteArreteView extends StatelessWidget {
 
   Widget _decompte(DecompteArrete d) {
     final parts = d.parts;
-    final avecTotal = parts.length > 1 || d.resteEquipe > 0;
+    final avecTotal = parts.length > 1;
     final verse = arrete.id == null ? '= À verser' : '= Versé';
 
     TableRow rangee(String titre, double Function(PartChauffeur) valeur,
-        {bool gras = false, Color? couleur, double enPlus = 0, Color? fond}) {
+        {bool gras = false, Color? couleur, Color? fond}) {
       final valeurs = parts.map(valeur).toList();
       return TableRow(
         decoration: BoxDecoration(color: fond),
@@ -292,7 +298,7 @@ class DecompteArreteView extends StatelessWidget {
           _case(titre, gras: gras, gauche: true),
           for (final v in valeurs) _case(_fmt(v), gras: gras, couleur: couleur),
           if (avecTotal)
-            _case(_fmt(valeurs.fold(enPlus, (s, v) => s + v)),
+            _case(_fmt(valeurs.fold(0.0, (s, v) => s + v)),
                 gras: true, couleur: couleur),
         ],
       );
@@ -327,7 +333,7 @@ class DecompteArreteView extends StatelessWidget {
         rangee(verse, (p) => p.verse,
             gras: true, couleur: AppColors.positive, fond: AppColors.grey100),
         rangee('Reste dû', (p) => p.reste,
-            gras: true, couleur: AppColors.error, enPlus: d.resteEquipe),
+            gras: true, couleur: AppColors.error),
       ],
     );
     return Column(
@@ -340,12 +346,9 @@ class DecompteArreteView extends StatelessWidget {
             child: SizedBox(width: largeur, child: table),
           );
         }),
-        if (d.resteEquipe > 0)
-          _rangeeMontants(
-              Text('dont Équipe (dettes collectives)',
-                  style: TextStyle(fontSize: 11, color: AppColors.label)),
-              [d.resteEquipe]),
-        _note('Montants en FCFA. Le reste dû est reporté sur l\'arrêté suivant.'),
+        _note('Montants en FCFA. Cotisations moins dettes : s\'il en reste, on le '
+            'verse au chauffeur ; s\'il en manque, c\'est son reste dû, reporté '
+            'sur l\'arrêté suivant.'),
         if (parts.any((p) => p.autres != 0))
           _note('Autres : ce que ce chauffeur a réglé pour un collègue ou pour '
               'le véhicule.'),
@@ -389,9 +392,6 @@ class DecompteArreteView extends StatelessWidget {
       'Le montant d\'une dette est ce qu\'il restait à payer avant l\'arrêté.',
       if (collectives)
         'Les dettes collectives se partagent à parts égales entre les chauffeurs.',
-      if (_parVehicule)
-        'Les cotisations restantes d\'un chauffeur peuvent régler la dette d\'un '
-            'collègue du véhicule.',
     ];
   }
 

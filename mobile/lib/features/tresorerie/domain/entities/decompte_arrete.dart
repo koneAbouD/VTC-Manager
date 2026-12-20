@@ -26,7 +26,8 @@ class DetteDecompte {
   double get montant => compense + reste;
 }
 
-/// Ce que deviennent les cotisations d'un chauffeur.
+/// Ce qu'un chauffeur a cotisé face à tout ce qu'il doit : ce qui reste lui est
+/// versé, ce qui manque est son reste dû.
 class PartChauffeur {
   final String nom;
   final double cotisations;
@@ -34,7 +35,8 @@ class PartChauffeur {
   final double collectives;
   final double individuelles;
 
-  /// Réglé pour un collègue ou le véhicule ; négatif, l'aide reçue.
+  /// Réglé pour un collègue ou le véhicule ; négatif, l'aide reçue. Arrêtés
+  /// anciens seulement : chacun ne paie plus que ses dettes.
   final double autres;
   final double verse;
   final double reste;
@@ -60,12 +62,8 @@ class DecompteArrete {
   final List<DetteDecompte> individuelles;
   final List<PartChauffeur> parts;
 
-  /// Reste collectif que l'équipe ne peut pas se partager : sans lui, le total
-  /// ne retomberait pas sur celui des dettes.
-  final double resteEquipe;
-
   const DecompteArrete._(this.arrete, this.anterieures, this.collectives,
-      this.individuelles, this.parts, this.resteEquipe);
+      this.individuelles, this.parts);
 
   bool get parVehicule => arrete.perimetre == 'VEHICULE';
 
@@ -89,11 +87,6 @@ class DecompteArrete {
       for (final r in arrete.reglements)
         if (r.totalCotisations > 0) r
     ];
-    final resteEquipe = parVehicule && equipe.length < 2
-        ? dettes
-            .where((d) => d.collective)
-            .fold(0.0, (s, d) => s + d.reste)
-        : 0.0;
     final anterieures = <DetteDecompte>[];
     final collectives = <DetteDecompte>[];
     final individuelles = <DetteDecompte>[];
@@ -106,7 +99,7 @@ class DecompteArrete {
       groupe.add(d);
     }
     return DecompteArrete._(arrete, anterieures, collectives, individuelles,
-        _parts(arrete, dettes, equipe, avant, parVehicule), resteEquipe);
+        _parts(arrete, dettes, equipe, avant, parVehicule));
   }
 
   /// Les lignes compensées et les dettes restantes se recoupent sur une créance
@@ -153,102 +146,148 @@ class DecompteArrete {
       });
   }
 
-  /// Les bénéficiaires, puis les débiteurs sans cotisation. Chaque dette réglée
-  /// se lit chez son débiteur et la part collective est la même pour tous ceux
-  /// qui ont cotisé ; ce qu'un collègue a payé se lit dans « Autres », en plus
-  /// chez l'un et en moins chez l'autre.
+  /// Les bénéficiaires, puis ceux qui doivent sans avoir cotisé. Chaque dette se
+  /// lit chez son débiteur, et chacun porte sa part des dettes collectives.
+  ///
+  /// Les arrêtés antérieurs au détail des parts les partageaient à égalité entre
+  /// ceux qui avaient cotisé, un collègue complétant au besoin : ce qu'il a payé
+  /// s'y lit dans « Autres ». Ce que personne ne porte fait une colonne
+  /// « Équipe ».
   static List<PartChauffeur> _parts(
       ArreteCompte arrete,
       List<DetteDecompte> dettes,
       List<ReglementArrete> equipe,
       bool Function(DetteDecompte) avant,
       bool parVehicule) {
-    final regle = <int, double>{};
-    final regleAnterieur = <int, double>{};
-    final reste = <int, double>{};
-    final noms = <int, String?>{};
-    var collectivesAnterieures = 0.0;
-    var collectivesPeriode = 0.0;
-    var resteCollectif = 0.0;
-    var nbCollectives = 0;
-    void ajouter(Map<int, double> m, int id, double v) =>
-        m.update(id, (x) => x + v, ifAbsent: () => v);
+    final comptes = <int, _Compte>{
+      for (final r in arrete.reglements)
+        r.chauffeurId: _Compte()..nom = r.chauffeurNom
+    };
+    final orphelin = _Compte();
+    final commun = _Compte();
+    // Dettes collectives d'un arrêté sans le détail des parts.
+    var ancienAvant = 0.0;
+    var ancienPeriode = 0.0;
+    var ancienAvantRegle = 0.0;
+    var ancienPeriodeRegle = 0.0;
+    var nbAnciennes = 0;
     for (final d in dettes) {
-      if (d.collective) {
+      if (!d.collective) {
+        final compte = d.sansChauffeur
+            ? orphelin
+            : comptes.putIfAbsent(d.chauffeurId!, _Compte.new);
+        compte.nom ??= d.chauffeurNom;
         if (avant(d)) {
-          collectivesAnterieures += d.compense;
+          compte.anterieures += d.montant;
         } else {
-          collectivesPeriode += d.compense;
+          compte.individuelles += d.montant;
         }
-        nbCollectives++;
-        resteCollectif += d.reste;
+        compte.regle += d.compense;
+        continue;
       }
-      final id = d.chauffeurId;
-      if (id == null) continue;
-      noms[id] ??= d.chauffeurNom;
-      ajouter(regle, id, d.compense);
-      if (avant(d)) ajouter(regleAnterieur, id, d.compense);
-      ajouter(reste, id, d.reste);
+      if (!parVehicule) continue;
+      if (arrete.partsCollectives.isEmpty) {
+        nbAnciennes++;
+        if (avant(d)) {
+          ancienAvant += d.montant;
+          ancienAvantRegle += d.compense;
+        } else {
+          ancienPeriode += d.montant;
+          ancienPeriodeRegle += d.compense;
+        }
+        continue;
+      }
+      var nonPartage = d.montant;
+      for (final p in arrete.partsCollectives) {
+        if (p.document != d.document || p.documentId != d.documentId) continue;
+        final compte = comptes.putIfAbsent(p.chauffeurId, _Compte.new);
+        compte.nom ??= p.chauffeurNom;
+        if (avant(d)) {
+          compte.anterieures += p.part;
+        } else {
+          compte.collectives += p.part;
+        }
+        compte.regle += p.regle;
+        nonPartage -= p.part;
+      }
+      if (avant(d)) {
+        commun.anterieures += nonPartage;
+      } else {
+        commun.collectives += nonPartage;
+      }
     }
 
+    // Seul à avoir cotisé, il ne doit que ce qu'il a réglé : le reste demeure à
+    // l'équipe, pour ne pas charger l'un de tout.
+    final n = equipe.length;
+    final partageAvant = n > 1 ? ancienAvant : (n == 1 ? ancienAvantRegle : 0.0);
+    final partagePeriode =
+        n > 1 ? ancienPeriode : (n == 1 ? ancienPeriodeRegle : 0.0);
+    commun.anterieures += ancienAvant - partageAvant;
+    commun.collectives += ancienPeriode - partagePeriode;
+
+    PartChauffeur part(String nom, double cotisations, _Compte c, double autres,
+            double verse) =>
+        PartChauffeur(nom,
+            cotisations: cotisations,
+            anterieures: c.anterieures,
+            collectives: c.collectives,
+            individuelles: c.individuelles,
+            autres: autres,
+            verse: verse,
+            reste: c.reste);
     String nommer(int id, String? nom) => nom ?? 'Chauffeur #$id';
+
     final parts = <PartChauffeur>[];
     for (final r in arrete.reglements) {
-      final id = r.chauffeurId;
-      final total = r.totalCreancesCompensees;
-      final sesDettes = regle[id] ?? 0.0;
-      final sesAnterieures = regleAnterieur[id] ?? 0.0;
-      final rang = parVehicule ? equipe.indexOf(r) : -1;
-      final n = equipe.length;
-      var partAnterieure =
-          rang < 0 ? 0.0 : partEgale(collectivesAnterieures, rang, n);
-      var partPeriode = rang < 0 ? 0.0 : partEgale(collectivesPeriode, rang, n);
-      var autres = total - sesDettes - partAnterieure - partPeriode;
-      // Le calcul arrondit dette par dette : quelques francs d'écart ne sont
-      // pas une aide, ils restent dans la part.
-      if (rang >= 0 && autres.abs() < nbCollectives * n) {
-        if (collectivesPeriode > 0) {
-          partPeriode += autres;
+      final compte = comptes.remove(r.chauffeurId);
+      if (compte == null) continue;
+      // Un arrêté ancien n'a pas le détail de ses dettes : son report fait foi.
+      final propres = dettes
+          .where((d) => !d.collective && d.chauffeurId == r.chauffeurId)
+          .fold(0.0, (s, d) => s + d.reste);
+      compte.individuelles += math.max(0.0, r.reliquatReporte - propres);
+      final rang = nbAnciennes > 0 ? equipe.indexOf(r) : -1;
+      if (rang >= 0) {
+        compte.anterieures += partEgale(partageAvant, rang, n);
+        compte.collectives += partEgale(partagePeriode, rang, n);
+        compte.regle += partEgale(ancienAvantRegle, rang, n) +
+            partEgale(ancienPeriodeRegle, rang, n);
+      }
+      var autres = r.totalCreancesCompensees - compte.regle;
+      // Les arrondis, dette par dette, ne sont pas une aide : ils restent dans
+      // la part.
+      if (rang >= 0 && autres.abs() < nbAnciennes * n) {
+        if (ancienPeriode > 0) {
+          compte.collectives += autres;
         } else {
-          partAnterieure += autres;
+          compte.anterieures += autres;
         }
+        compte.regle += autres;
         autres = 0;
       }
-      // Un arrêté ancien n'a pas le détail de ses dettes : son report fait foi.
-      var du = math.max(reste[id] ?? 0.0, r.reliquatReporte);
-      if (n > 1 && rang >= 0) du += partEgale(resteCollectif, rang, n);
-      parts.add(PartChauffeur(nommer(id, r.chauffeurNom),
-          cotisations: r.totalCotisations,
-          anterieures: sesAnterieures + partAnterieure,
-          collectives: partPeriode,
-          individuelles: sesDettes - sesAnterieures,
-          autres: autres,
-          verse: r.montantNet,
-          reste: du));
-      noms.remove(id);
+      parts.add(part(nommer(r.chauffeurId, compte.nom), r.totalCotisations,
+          compte, autres, r.montantNet));
     }
     // Sans cotisation, ce qui a été réglé de ses dettes l'a été par un collègue.
-    noms.forEach((id, nom) {
-      final aide = regle[id] ?? 0.0;
-      final anterieures = regleAnterieur[id] ?? 0.0;
-      parts.add(PartChauffeur(nommer(id, nom),
-          anterieures: anterieures,
-          individuelles: aide - anterieures,
-          autres: 0 - aide,
-          reste: reste[id] ?? 0));
-    });
+    comptes.forEach((id, c) =>
+        parts.add(part(nommer(id, c.nom), 0, c, 0 - c.regle, 0)));
     // De même pour les contraventions dont on ne connaît pas le conducteur.
-    final orphelines = dettes.where((d) => d.sansChauffeur);
-    if (orphelines.isNotEmpty) {
-      final aide = orphelines.fold(0.0, (s, d) => s + d.compense);
-      final anterieures =
-          orphelines.where(avant).fold(0.0, (s, d) => s + d.compense);
-      parts.add(PartChauffeur('Sans chauffeur',
-          anterieures: anterieures,
-          individuelles: aide - anterieures,
-          autres: 0 - aide,
-          reste: orphelines.fold(0.0, (s, d) => s + d.reste)));
+    if (orphelin.anterieures + orphelin.individuelles > 0) {
+      parts.add(part('Sans chauffeur', 0, orphelin, 0 - orphelin.regle, 0));
     }
+    if (commun.reste > 0) parts.add(part('Équipe', 0, commun, 0, 0));
     return parts;
   }
+}
+
+/// Ce qu'un chauffeur doit en entrant dans l'arrêté, et ce qui en a été réglé.
+class _Compte {
+  String? nom;
+  double anterieures = 0;
+  double collectives = 0;
+  double individuelles = 0;
+  double regle = 0;
+
+  double get reste => anterieures + collectives + individuelles - regle;
 }

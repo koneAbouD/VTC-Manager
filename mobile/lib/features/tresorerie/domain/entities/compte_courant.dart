@@ -182,6 +182,58 @@ class DetteRestanteArrete {
       );
 }
 
+/// Part d'un chauffeur dans une dette collective du véhicule.
+class PartCollective {
+  final String document;
+  final int documentId;
+  final int chauffeurId;
+  final String? chauffeurNom;
+
+  /// Ce qu'on peut lui demander au plus.
+  final double du;
+
+  /// Ce qu'il doit même s'il ne règle rien : moins que [du] quand il est seul à
+  /// avoir cotisé, le reste demeurant alors à l'équipe.
+  final double duFerme;
+  final double regle;
+
+  const PartCollective({
+    required this.document,
+    required this.documentId,
+    required this.chauffeurId,
+    this.chauffeurNom,
+    required this.du,
+    required this.duFerme,
+    this.regle = 0,
+  });
+
+  /// Sa part telle qu'elle se lit.
+  double get part => duFerme > regle ? duFerme : regle;
+  double get reste => part - regle;
+
+  PartCollective reglee(double montant) => PartCollective(
+      document: document,
+      documentId: documentId,
+      chauffeurId: chauffeurId,
+      chauffeurNom: chauffeurNom,
+      du: du,
+      duFerme: duFerme,
+      regle: montant);
+
+  factory PartCollective.fromJson(Map<String, dynamic> j) {
+    final du = (j['du'] as num?)?.toDouble() ?? 0;
+    return PartCollective(
+      document: j['document'] ?? '',
+      documentId: (j['documentId'] as num).toInt(),
+      chauffeurId: (j['chauffeurId'] as num).toInt(),
+      chauffeurNom: j['chauffeurNom'] as String?,
+      du: du,
+      duFerme: (j['duFerme'] as num?)?.toDouble() ?? du,
+      regle: (j['regle'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
 /// Règlement d'un arrêté pour un bénéficiaire chauffeur.
 class ReglementArrete {
   final int chauffeurId;
@@ -345,6 +397,10 @@ class ArreteCompte {
   /// les arrêtés antérieurs à ce détail.
   final List<DetteRestanteArrete> dettesRestantes;
 
+  /// Ce que chaque chauffeur doit des dettes collectives. Vide pour les arrêtés
+  /// antérieurs à ce détail.
+  final List<PartCollective> partsCollectives;
+
   /// Mois de l'arrêté précédent, d'où viennent les dettes antérieures.
   final DateTime? precedentDebut;
   final DateTime? precedentFin;
@@ -370,6 +426,7 @@ class ArreteCompte {
     required this.lignes,
     required this.reglements,
     this.dettesRestantes = const [],
+    this.partsCollectives = const [],
     this.precedentDebut,
     this.precedentFin,
     this.contraventionsSansChauffeur = const {},
@@ -420,6 +477,16 @@ class ArreteCompte {
     final total = reglement.totalCreancesCompensees;
     final horsCollectif = total - (reglement.partDettesCollectives ?? 0);
     final sesDettes = eteintes < horsCollectif ? eteintes : horsCollectif;
+
+    if (partsCollectives.isNotEmpty) {
+      final siennes =
+          partsCollectives.where((p) => p.chauffeurId == reglement.chauffeurId);
+      return RepartitionReglement(
+        sesDettes: sesDettes,
+        partCollective: siennes.fold(0.0, (s, p) => s + p.regle),
+        resteCollectif: siennes.fold(0.0, (s, p) => s + p.reste),
+      );
+    }
 
     final equipe = [
       for (final r in reglements)
@@ -474,6 +541,9 @@ class ArreteCompte {
             .toList(),
         dettesRestantes: ((j['dettesRestantes'] as List?) ?? [])
             .map((e) => DetteRestanteArrete.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        partsCollectives: ((j['partsCollectives'] as List?) ?? [])
+            .map((e) => PartCollective.fromJson(e as Map<String, dynamic>))
             .toList(),
         precedentDebut: j['precedentDebut'] != null
             ? DateTime.parse(j['precedentDebut'] as String)

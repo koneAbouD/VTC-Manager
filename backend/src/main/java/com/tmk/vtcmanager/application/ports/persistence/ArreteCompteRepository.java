@@ -4,6 +4,7 @@ import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.ChauffeurArrete;
 import com.tmk.vtcmanager.application.domain.arrete.DetteRestanteArrete;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
@@ -42,7 +43,16 @@ public interface ArreteCompteRepository {
     /** Insère le détail des dettes laissées ouvertes (chacune porte son arrete_id). */
     void enregistrerDettesRestantes(List<DetteRestanteArrete> dettes);
 
-    /** Charge l'arrêté complet (en-tête + lignes + règlements + dettes restantes). */
+    /** Insère la part de chacun dans les dettes collectives (chacune porte son arrete_id). */
+    void enregistrerPartsCollectives(List<PartCollective> parts);
+
+    /**
+     * Ce que les chauffeurs d'un véhicule doivent encore de leur part des dettes
+     * collectives, lu pour chaque dette sur son dernier arrêté <b>valide</b>.
+     */
+    List<PartCollective> findPartsCollectivesOuvertes(Long vehiculeId);
+
+    /** Charge l'arrêté complet (en-tête + lignes + règlements + dettes restantes + parts collectives). */
     Optional<ArreteCompte> findById(Long id);
 
     /**

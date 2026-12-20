@@ -150,4 +150,14 @@ public class Vehicule {
     public Long getConditionTravailId() {
         return conditionTravail != null ? conditionTravail.getId() : null;
     }
+
+    /**
+     * Vrai si chaque chauffeur doit seul ses contraventions. Même règle que la
+     * vue des créances : une dette collective suppose le réglage et une équipe.
+     */
+    public boolean contraventionsIndividuelles() {
+        return conditionTravail == null
+                || Boolean.FALSE.equals(conditionTravail.getContraventionsCollectives())
+                || conditionTravail.getNbChauffeurs() <= 1;
+    }
 }

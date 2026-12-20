@@ -3,6 +3,7 @@ package com.tmk.vtcmanager.application.usecases.arrete;
 import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.DetteRestanteArrete;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
@@ -12,9 +13,12 @@ import com.tmk.vtcmanager.application.domain.cotisation.LigneCotisationFiltres;
 import com.tmk.vtcmanager.application.domain.cotisation.StatutLigneCotisation;
 import com.tmk.vtcmanager.application.domain.finance.LigneCreance;
 import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
+import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
+import com.tmk.vtcmanager.application.ports.persistence.ArreteCompteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
 import com.tmk.vtcmanager.application.ports.persistence.CreanceRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneCotisationRepository;
+import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
 import lombok.RequiredArgsConstructor;
 
 import java.math.BigDecimal;
@@ -29,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 /**
@@ -51,22 +56,22 @@ import java.util.stream.Stream;
  * le dernier jour du dernier mois de cotisations retenu — n'y entre pas : ni
  * réglée, ni reportée, ni affichée. Elle relève de l'arrêté suivant.</p>
  *
- * <p><b>Mutualisation par véhicule.</b> Chaque chauffeur éteint d'abord ses
- * propres créances. Sur un arrêté <b>par véhicule</b>, le fonds qui lui reste
- * ensuite éteint les créances que les autres chauffeurs du véhicule n'ont pas
- * pu couvrir : le véhicule est alors une caisse commune, et l'argent déposé par
- * l'un peut solder la dette de l'autre — celui qui a financé voit d'autant
- * baisser le net qui lui est versé. Sur un arrêté <b>par chauffeur</b>, il n'y a
- * qu'un bénéficiaire : rien ne se croise.</p>
+ * <p><b>Chacun paie ses dettes.</b> Le fonds d'un chauffeur éteint ses propres
+ * créances et sa part des dettes collectives, rien d'autre : ce qui reste lui
+ * est versé, même si un collègue du véhicule doit encore.</p>
  *
  * <p><b>Dettes collectives.</b> Une contravention que la condition de travail
- * met en dette collective — ou qui n'a pas de chauffeur rattaché — est due par
- * le véhicule, pas par un chauffeur. Elle n'entre que dans un arrêté par
- * véhicule, et se partage à parts égales entre les dépôts encore disponibles à
- * son tour de règlement : ce qu'un dépôt ne peut pas
- * couvrir de sa part passe aux autres. Sa ligne d'arrêté ne porte aucun
- * chauffeur, et ce qu'il en reste n'est le reliquat de personne. Un arrêté par
- * chauffeur ne la règle pas, mais la rappelle parmi les dettes restantes.</p>
+ * met en dette collective est due par l'équipe du véhicule. Elle n'entre que
+ * dans un arrêté par véhicule, et se divise à parts égales entre ceux qui ont
+ * cotisé. Ce que l'un ne peut pas couvrir de sa part reste à sa charge :
+ * l'arrêté suivant le lui réclame, sans rediviser. Sa ligne d'arrêté ne porte
+ * aucun chauffeur, et ce qu'il en reste n'entre pas dans le reliquat : le
+ * détail est dans {@link PartCollective}. Un arrêté par chauffeur ne la règle
+ * pas, mais la rappelle parmi les dettes restantes.</p>
+ *
+ * <p>Là où les contraventions sont individuelles, celle dont on ne connaît pas
+ * le conducteur n'est la dette de personne : elle reste due tant qu'on ne l'a
+ * pas rattachée.</p>
  */
 @RequiredArgsConstructor
 public class CalculerCompteCourantUseCase {
@@ -89,6 +94,8 @@ public class CalculerCompteCourantUseCase {
     private final LigneCotisationRepository ligneCotisationRepository;
     private final CreanceRepository creanceRepository;
     private final ChauffeurRepository chauffeurRepository;
+    private final VehiculeRepository vehiculeRepository;
+    private final ArreteCompteRepository arreteCompteRepository;
 
     /** Décomptes par bénéficiaire (arrêté total : toutes les lignes). */
     public List<DecompteBeneficiaire> calculer(PerimetreArrete perimetre, Long perimetreId,
@@ -110,11 +117,20 @@ public class CalculerCompteCourantUseCase {
                                                SelectionArrete selection) {
         Long vehiculeId = perimetre == PerimetreArrete.VEHICULE ? perimetreId : null;
 
+        // Ce que chacun doit encore des dettes collectives déjà partagées.
+        List<PartCollective> partsOuvertes = vehiculeId == null ? List.of()
+                : arreteCompteRepository.findPartsCollectivesOuvertes(vehiculeId);
+        Set<Long> beneficiaires = resoudreBeneficiaires(perimetre, perimetreId, debut, fin);
+        partsOuvertes.forEach(p -> beneficiaires.add(p.getChauffeurId()));
+
         Map<Long, List<LigneCotisation>> fonds = new LinkedHashMap<>();
-        for (Long chauffeurId : resoudreBeneficiaires(perimetre, perimetreId, debut, fin)) {
-            fonds.put(chauffeurId, cotisationsFonds(chauffeurId, vehiculeId, debut, fin).stream()
-                    .filter(selection::cotisationIncluse)
-                    .toList());
+        // L'équipe se lit avant la sélection : décocher les cotisations d'un
+        // chauffeur ne doit pas reporter sa part sur ses collègues.
+        Set<Long> equipe = new TreeSet<>();
+        for (Long chauffeurId : beneficiaires) {
+            List<LigneCotisation> detenues = cotisationsFonds(chauffeurId, vehiculeId, debut, fin);
+            if (!detenues.isEmpty()) equipe.add(chauffeurId);
+            fonds.put(chauffeurId, detenues.stream().filter(selection::cotisationIncluse).toList());
         }
         LocalDate debutArrete = premierJour(fonds.values().stream().flatMap(List::stream), debut);
         LocalDate finArrete = dernierJour(fonds.values().stream().flatMap(List::stream), fin);
@@ -134,32 +150,25 @@ public class CalculerCompteCourantUseCase {
             brouillons.add(new Brouillon(chauffeurId, cotisations, creances));
         });
 
-        List<CreanceOuverte> collectives = perimetre != PerimetreArrete.VEHICULE ? List.of()
-                : dettesDuVehicule(perimetreId).stream()
+        List<LigneCreance> collectives = vehiculeId == null || contraventionsIndividuelles(vehiculeId)
+                ? List.of()
+                : dettesDuVehicule(vehiculeId).stream()
                         .filter(c -> !apres(c, finArrete))
-                        .map(c -> new CreanceOuverte(c, selection.creanceIncluse(c)))
-                        .filter(c -> c.retenue)
-                        .sorted(PAR_ANTERIORITE)
                         .toList();
+        for (LigneCreance c : collectives) {
+            partager(brouillons, new CreanceOuverte(c, selection.creanceIncluse(c)), equipe, partsOuvertes);
+        }
 
-        // 1. Les dettes antérieures : chacun les siennes, puis celles de l'équipe.
-        brouillons.forEach(b -> imputer(b, b.creances.stream().filter(c -> avant(c, debutArrete)).toList()));
-        collectives.stream().filter(c -> avant(c, debutArrete)).forEach(c -> partager(brouillons, c));
-        // 2. Les autres dettes collectives, que l'équipe doit à parts égales.
-        collectives.stream().filter(c -> !avant(c, debutArrete)).forEach(c -> partager(brouillons, c));
-        // 3. Les dettes individuelles : chacun les siennes (les antérieures
-        //    encore ouvertes ont déjà épuisé le fonds de leur débiteur).
-        brouillons.forEach(b -> imputer(b, b.creances));
-
-        if (perimetre == PerimetreArrete.VEHICULE) {
-            // 4. Ce qui reste disponible passe aux créances encore ouvertes des
-            //    autres chauffeurs du véhicule, dans l'ordre d'antériorité — la
-            //    plus vieille dette d'abord, peu importe qui la porte.
-            List<CreanceOuverte> dettesChauffeurs = brouillons.stream()
-                    .flatMap(b -> b.creances.stream())
-                    .sorted(PAR_ANTERIORITE)
-                    .toList();
-            brouillons.forEach(b -> imputer(b, dettesChauffeurs));
+        for (Brouillon b : brouillons) {
+            b.partsCollectives.sort(Comparator.comparing(p -> p.creance, PAR_ANTERIORITE));
+            // 1. Les dettes antérieures : les siennes, puis sa part des collectives.
+            imputer(b, b.creances.stream().filter(c -> avant(c, debutArrete)).toList());
+            regler(b, b.partsCollectives.stream().filter(p -> avant(p.creance, debutArrete)).toList());
+            // 2. Sa part des autres dettes collectives.
+            regler(b, b.partsCollectives.stream().filter(p -> !avant(p.creance, debutArrete)).toList());
+            // 3. Ses dettes individuelles (les antérieures encore ouvertes ont
+            //    déjà épuisé son fonds).
+            imputer(b, b.creances);
         }
 
         return brouillons.stream()
@@ -180,10 +189,8 @@ public class CalculerCompteCourantUseCase {
     public ArreteCompte construireApercu(PerimetreArrete perimetre, Long perimetreId,
                                          LocalDate debut, LocalDate fin) {
         List<DecompteBeneficiaire> decomptes = calculer(perimetre, perimetreId, debut, fin);
-        // Ce qu'une créance reçoit, tous financeurs confondus : sur un arrêté par
-        // véhicule elle peut être couverte par le fonds de plusieurs chauffeurs,
-        // et n'afficher que la part de son propriétaire la ferait passer pour
-        // moins couverte qu'elle ne l'est.
+        // Ce qu'une créance reçoit, tous payeurs confondus : chacun règle sa
+        // part d'une dette collective.
         Map<SelectionArrete.CreanceKey, BigDecimal> impute = new LinkedHashMap<>();
         for (DecompteBeneficiaire.Allocation a : compensationsCumulees(decomptes)) {
             impute.put(cle(a.getCreance()), a.getMontant());
@@ -255,6 +262,7 @@ public class CalculerCompteCourantUseCase {
                 .periodeFin(finEffective(decomptes, fin))
                 .lignes(lignes)
                 .reglements(reglements)
+                .partsCollectives(partsCollectives(decomptes))
                 .dettesRestantes(dettesRestantes(decomptes, perimetre, perimetreId, fin))
                 .build();
     }
@@ -328,6 +336,7 @@ public class CalculerCompteCourantUseCase {
                 .dateArrete(LocalDate.now())
                 .lignes(lignes)
                 .reglements(reglements)
+                .partsCollectives(partsCollectives(tousDecomptes))
                 .dettesRestantes(dettesRestantes(tousDecomptes, perimetre, perimetreId, fin))
                 .build();
     }
@@ -361,12 +370,16 @@ public class CalculerCompteCourantUseCase {
         return fin.withDayOfMonth(fin.lengthOfMonth());
     }
 
+    /** Les parts de dettes collectives de tous les bénéficiaires, cotisants ou non. */
+    static List<PartCollective> partsCollectives(List<DecompteBeneficiaire> decomptes) {
+        return decomptes.stream().flatMap(d -> d.getPartsCollectives().stream()).toList();
+    }
+
     /**
      * Les créances que l'arrêté éteint, une entrée par document, avec le total
      * imputé dessus.
      *
-     * <p>Sur un arrêté par véhicule, le fonds de plusieurs chauffeurs peut
-     * couvrir la même créance. Elle ne doit pourtant donner qu'une écriture de
+     * <p>Plusieurs chauffeurs règlent leur part d'une même dette collective. Elle ne doit pourtant donner qu'une écriture de
      * compensation et qu'une ligne d'arrêté : deux encaissements pour un même
      * document se liraient comme deux versements du chauffeur, et l'annulation
      * aurait deux fois la même créance à rouvrir.</p>
@@ -442,9 +455,7 @@ public class CalculerCompteCourantUseCase {
     /**
      * Impute le fonds encore disponible d'un chauffeur sur des créances, de la
      * plus ancienne à la plus récente. Rejouable : une créance déjà éteinte ou
-     * décochée est passée, et un fonds épuisé arrête la boucle — c'est ce qui
-     * permet de rappeler la méthode pour la mutualisation sans rien compter deux
-     * fois.
+     * décochée est passée, et un fonds épuisé arrête la boucle.
      */
     private void imputer(Brouillon b, List<CreanceOuverte> creances) {
         for (CreanceOuverte c : creances) {
@@ -458,27 +469,62 @@ public class CalculerCompteCourantUseCase {
     }
 
     /**
-     * Partage une dette collective à parts égales entre les fonds encore
-     * disponibles. Servis du plus petit au plus grand : celui qui ne peut pas
-     * couvrir sa part donne ce qu'il a, et le manque se répartit sur les
-     * suivants. Parts arrondies au franc, le dernier prenant le reste.
+     * Donne à chacun sa part d'une dette collective. Ce que les arrêtés
+     * précédents ont laissé à la charge d'un chauffeur lui reste ; seul ce qui
+     * n'a encore jamais été partagé se divise à parts égales entre ceux qui ont
+     * cotisé. Parts au franc, la dernière prenant le reste.
      */
-    private void partager(List<Brouillon> brouillons, CreanceOuverte dette) {
-        List<Brouillon> contributeurs = brouillons.stream()
-                .filter(b -> b.disponible.signum() > 0)
-                .sorted(Comparator.<Brouillon, BigDecimal>comparing(b -> b.disponible)
-                        .thenComparing(b -> b.chauffeurId))
-                .toList();
-        for (int i = 0; i < contributeurs.size(); i++) {
-            Brouillon b = contributeurs.get(i);
-            int restants = contributeurs.size() - i;
-            BigDecimal part = restants == 1 ? dette.reste
-                    : dette.reste.divide(BigDecimal.valueOf(restants), 0, RoundingMode.DOWN);
-            part = part.min(b.disponible);
-            if (part.signum() <= 0) continue;
-            b.allocations.add(new DecompteBeneficiaire.Allocation(dette.ligne, part));
-            b.disponible = b.disponible.subtract(part);
-            dette.reste = dette.reste.subtract(part);
+    private static void partager(List<Brouillon> brouillons, CreanceOuverte dette, Set<Long> equipe,
+                                 List<PartCollective> partsOuvertes) {
+        Map<Long, BigDecimal> fermes = new LinkedHashMap<>();
+        partsOuvertes.stream()
+                .filter(p -> p.getDocument() == dette.ligne.getDocument()
+                        && Objects.equals(p.getDocumentId(), dette.ligne.getDocumentId()))
+                .forEach(p -> fermes.merge(p.getChauffeurId(), p.reste(), BigDecimal::add));
+        BigDecimal dejaPartage = fermes.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal nouveau = dette.reste.subtract(dejaPartage);
+        if (nouveau.signum() < 0) {
+            // Payée en partie hors arrêté, sans qu'on sache par qui : chacun
+            // en profite à proportion de ce qu'il devait.
+            BigDecimal aRepartir = dette.reste;
+            BigDecimal base = dejaPartage;
+            for (Map.Entry<Long, BigDecimal> e : fermes.entrySet()) {
+                BigDecimal avant = e.getValue();
+                BigDecimal part = avant.compareTo(base) == 0 ? aRepartir
+                        : aRepartir.multiply(avant).divide(base, 0, RoundingMode.DOWN);
+                e.setValue(part);
+                aRepartir = aRepartir.subtract(part);
+                base = base.subtract(avant);
+            }
+            nouveau = BigDecimal.ZERO;
+        }
+        Map<Long, BigDecimal> dus = new LinkedHashMap<>(fermes);
+        int restants = equipe.size();
+        BigDecimal aPartager = nouveau;
+        for (Long chauffeurId : equipe) {
+            BigDecimal part = restants == 1 ? aPartager
+                    : aPartager.divide(BigDecimal.valueOf(restants), 0, RoundingMode.DOWN);
+            dus.merge(chauffeurId, part, BigDecimal::add);
+            aPartager = aPartager.subtract(part);
+            restants--;
+        }
+        for (Brouillon b : brouillons) {
+            BigDecimal du = dus.get(b.chauffeurId);
+            if (du == null || du.signum() <= 0) continue;
+            b.partsCollectives.add(new PartOuverte(dette, du,
+                    equipe.size() == 1 ? fermes.getOrDefault(b.chauffeurId, BigDecimal.ZERO) : du));
+        }
+    }
+
+    /** Impute le fonds encore disponible d'un chauffeur sur ses parts de dettes collectives. */
+    private static void regler(Brouillon b, List<PartOuverte> parts) {
+        for (PartOuverte p : parts) {
+            if (b.disponible.signum() <= 0) return;
+            if (!p.creance.retenue) continue;
+            BigDecimal montant = b.disponible.min(p.du);
+            b.allocations.add(new DecompteBeneficiaire.Allocation(p.creance.ligne, montant));
+            b.disponible = b.disponible.subtract(montant);
+            p.regle = montant;
         }
     }
 
@@ -487,9 +533,7 @@ public class CalculerCompteCourantUseCase {
         BigDecimal totalCompense = b.allocations.stream()
                 .map(DecompteBeneficiaire.Allocation::getMontant)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        // Ce qui reste dû SUR SES créances, quel que soit le fonds qui les a
-        // entamées : sur un arrêté par véhicule, une dette éteinte par le
-        // chauffeur d'à côté n'est plus un reliquat pour son porteur.
+        // Ce qui reste dû sur ses créances propres, hors dettes collectives.
         BigDecimal reliquat = b.creances.stream()
                 .map(c -> c.reste)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -499,9 +543,7 @@ public class CalculerCompteCourantUseCase {
                 .filter(c -> avant(c, debut))
                 .map(c -> c.ligne.getRestant())
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        // Ce que l'arrêté éteint sur SES créances, quel que soit le fonds qui
-        // paie : c'est ce qui garde à l'écran le chauffeur sans dépôt dont un
-        // collègue solde la dette.
+        // Ce que l'arrêté éteint sur ses créances propres.
         BigDecimal compenseSurSesCreances = b.creances.stream()
                 .map(c -> c.ligne.getRestant().subtract(c.reste))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -509,12 +551,23 @@ public class CalculerCompteCourantUseCase {
                 .filter(c -> c.retenue)
                 .map(c -> c.ligne)
                 .toList();
-        return new DecompteBeneficiaire(b.chauffeurId,
-                nomChauffeur(b.chauffeurId, b.cotisations, retenues),
+        String nom = nomChauffeur(b.chauffeurId, b.cotisations, retenues);
+        List<PartCollective> parts = b.partsCollectives.stream()
+                .map(p -> PartCollective.builder()
+                        .document(p.creance.ligne.getDocument())
+                        .documentId(p.creance.ligne.getDocumentId())
+                        .chauffeurId(b.chauffeurId)
+                        .chauffeurNom(nom)
+                        .du(p.du)
+                        .duFerme(p.duFerme)
+                        .regle(p.regle)
+                        .build())
+                .toList();
+        return new DecompteBeneficiaire(b.chauffeurId, nom,
                 b.cotisations, b.fond, retenues,
                 b.creances.stream().map(c -> c.ligne).toList(), b.allocations,
                 totalCompense, b.fond.subtract(totalCompense), reliquat, reliquatAnterieur,
-                compenseSurSesCreances);
+                compenseSurSesCreances, parts);
     }
 
     /** Créance datée avant le début de période. Une date inconnue n'est ni avant ni après. */
@@ -570,6 +623,10 @@ public class CalculerCompteCourantUseCase {
                 .toList();
     }
 
+    private boolean contraventionsIndividuelles(Long vehiculeId) {
+        return vehiculeRepository.findById(vehiculeId).map(Vehicule::contraventionsIndividuelles).orElse(false);
+    }
+
     /** Dettes collectives du véhicule : ses créances ouvertes que personne ne porte seul. */
     private List<LigneCreance> dettesDuVehicule(Long vehiculeId) {
         return creanceRepository.getLignesCreanceParVehicule(vehiculeId).stream()
@@ -607,12 +664,27 @@ public class CalculerCompteCourantUseCase {
         }
     }
 
+    /** Part d'un chauffeur dans une dette collective (voir {@link PartCollective}). */
+    private static final class PartOuverte {
+        private final CreanceOuverte creance;
+        private final BigDecimal du;
+        private final BigDecimal duFerme;
+        private BigDecimal regle = BigDecimal.ZERO;
+
+        private PartOuverte(CreanceOuverte creance, BigDecimal du, BigDecimal duFerme) {
+            this.creance = creance;
+            this.du = du;
+            this.duFerme = duFerme;
+        }
+    }
+
     /** Matière d'un bénéficiaire pendant le calcul, avant d'être figée en décompte. */
     private static final class Brouillon {
         private final Long chauffeurId;
         private final List<LigneCotisation> cotisations;
         private final List<CreanceOuverte> creances;
         private final List<DecompteBeneficiaire.Allocation> allocations = new ArrayList<>();
+        private final List<PartOuverte> partsCollectives = new ArrayList<>();
         private final BigDecimal fond;
         private BigDecimal disponible;
 

@@ -1641,9 +1641,11 @@ public class UseCaseBeanConfiguration {
     public CalculerCompteCourantUseCase calculerCompteCourantUseCase(
             LigneCotisationRepository ligneCotisationRepository,
             CreanceRepository creanceRepository,
-            ChauffeurRepository chauffeurRepository) {
-        return new CalculerCompteCourantUseCase(
-                ligneCotisationRepository, creanceRepository, chauffeurRepository);
+            ChauffeurRepository chauffeurRepository,
+            VehiculeRepository vehiculeRepository,
+            ArreteCompteRepository arreteCompteRepository) {
+        return new CalculerCompteCourantUseCase(ligneCotisationRepository, creanceRepository,
+                chauffeurRepository, vehiculeRepository, arreteCompteRepository);
     }
 
     @Bean

@@ -2,6 +2,7 @@ package com.tmk.vtcmanager.application.usecases.arrete;
 
 import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
 import com.tmk.vtcmanager.application.domain.chauffeur.Chauffeur;
@@ -10,9 +11,12 @@ import com.tmk.vtcmanager.application.domain.cotisation.LigneCotisationFiltres;
 import com.tmk.vtcmanager.application.domain.cotisation.StatutLigneCotisation;
 import com.tmk.vtcmanager.application.domain.finance.LigneCreance;
 import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
+import com.tmk.vtcmanager.application.domain.vehicule.Vehicule;
+import com.tmk.vtcmanager.application.ports.persistence.ArreteCompteRepository;
 import com.tmk.vtcmanager.application.ports.persistence.ChauffeurRepository;
 import com.tmk.vtcmanager.application.ports.persistence.CreanceRepository;
 import com.tmk.vtcmanager.application.ports.persistence.LigneCotisationRepository;
+import com.tmk.vtcmanager.application.ports.persistence.VehiculeRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,6 +57,8 @@ class CalculerCompteCourantUseCaseTest {
     private LigneCotisationRepository ligneCotisationRepository;
     private CreanceRepository creanceRepository;
     private ChauffeurRepository chauffeurRepository;
+    private VehiculeRepository vehiculeRepository;
+    private ArreteCompteRepository arreteCompteRepository;
     private CalculerCompteCourantUseCase useCase;
 
     @BeforeEach
@@ -60,6 +66,8 @@ class CalculerCompteCourantUseCaseTest {
         ligneCotisationRepository = mock(LigneCotisationRepository.class);
         creanceRepository = mock(CreanceRepository.class);
         chauffeurRepository = mock(ChauffeurRepository.class);
+        vehiculeRepository = mock(VehiculeRepository.class);
+        arreteCompteRepository = mock(ArreteCompteRepository.class);
 
         when(ligneCotisationRepository.findByCriteres(any())).thenReturn(List.of());
         when(creanceRepository.getLignesCreance(anyLong())).thenReturn(List.of());
@@ -72,7 +80,8 @@ class CalculerCompteCourantUseCaseTest {
                 Chauffeur.builder().id(TROISIEME).prenom("Salif").nom("Bamba").build()));
 
         useCase = new CalculerCompteCourantUseCase(
-                ligneCotisationRepository, creanceRepository, chauffeurRepository);
+                ligneCotisationRepository, creanceRepository, chauffeurRepository,
+                vehiculeRepository, arreteCompteRepository);
     }
 
     // ── Fixtures ────────────────────────────────────────────────────────────
@@ -457,79 +466,22 @@ class CalculerCompteCourantUseCaseTest {
         assertThat(calculerChauffeur().getChauffeurNom()).isEqualTo("Chauffeur #1");
     }
 
-    // ── Mutualisation du fonds par véhicule ─────────────────────────────────
+    // ── Chacun ses dettes, sur un même véhicule ─────────────────────────────
 
     @Test
-    @DisplayName("Sur un véhicule, le fonds d'un chauffeur éteint la dette d'un autre")
-    void vehicule_le_fonds_de_lun_eteint_la_dette_de_lautre() {
-        // Aya a déposé 10 000 et ne doit rien ; Ibrahim doit 6 000 et n'a rien
-        // déposé. Le véhicule est une caisse commune : le dépôt d'Aya solde la
-        // dette d'Ibrahim, et Aya ne repart qu'avec les 4 000 qui restent.
-        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
-        creancesDuVehicule(creanceDe(AUTRE, 100L, 6_000, DEBUT.minusDays(30)));
-
-        List<DecompteBeneficiaire> decomptes =
-                useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
-
-        DecompteBeneficiaire aya = decompteDe(decomptes, CHAUFFEUR);
-        assertThat(aya.getFond()).isEqualByComparingTo("10000");
-        assertThat(aya.getTotalCompense()).isEqualByComparingTo("6000");
-        assertThat(aya.getNet()).isEqualByComparingTo("4000");
-        // Aya ne doit rien : le reliquat ne porte que sur ses propres créances.
-        assertThat(aya.getReliquat()).isEqualByComparingTo("0");
-
-        // Ibrahim reste à l'écran : sa dette est soldée, mais c'est précisément
-        // ce que l'arrêté fait — la faire disparaître le ferait valider à
-        // l'aveugle. Il ne touche rien et ne doit plus rien.
-        DecompteBeneficiaire ibrahim = decompteDe(decomptes, AUTRE);
-        assertThat(ibrahim.getFond()).isEqualByComparingTo("0");
-        assertThat(ibrahim.getNet()).isEqualByComparingTo("0");
-        assertThat(ibrahim.getReliquat()).isEqualByComparingTo("0");
-        assertThat(ibrahim.getCompenseSurSesCreances()).isEqualByComparingTo("6000");
-    }
-
-    @Test
-    @DisplayName("Chacun éteint d'abord ses propres créances, avant de financer celles des autres")
-    void vehicule_ses_creances_avant_celles_des_autres() {
-        // La créance d'Ibrahim est la plus ancienne : sans la règle « chacun
-        // d'abord », l'antériorité la ferait payer avant celle d'Aya, qui
-        // repartirait débitrice tout en ayant déposé de quoi se solder.
+    @DisplayName("Sur un véhicule, le fonds d'un chauffeur ne paie pas la dette d'un autre")
+    void vehicule_chacun_ses_dettes() {
         cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
         creancesDuVehicule(
-                creanceDe(AUTRE, 100L, 5_000, DEBUT.minusDays(30)),
-                creanceDe(CHAUFFEUR, 200L, 8_000, DEBUT.minusDays(5)));
+                creanceDe(AUTRE, 100L, 6_000, DEBUT.minusDays(30)),
+                creanceDe(CHAUFFEUR, 200L, 3_000, DEBUT.minusDays(5)));
 
         List<DecompteBeneficiaire> decomptes =
                 useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
 
-        DecompteBeneficiaire aya = decompteDe(decomptes, CHAUFFEUR);
-        // 8 000 sur sa propre dette, puis les 2 000 restants sur celle d'Ibrahim.
-        assertThat(aya.getTotalCompense()).isEqualByComparingTo("10000");
-        assertThat(aya.getNet()).isEqualByComparingTo("0");
-        assertThat(aya.getReliquat()).isEqualByComparingTo("0");
-
-        DecompteBeneficiaire ibrahim = decompteDe(decomptes, AUTRE);
-        assertThat(ibrahim.getFond()).isEqualByComparingTo("0");
-        assertThat(ibrahim.getTotalCompense()).isEqualByComparingTo("0");
-        assertThat(ibrahim.getReliquat()).isEqualByComparingTo("3000");
-    }
-
-    @Test
-    @DisplayName("Le fonds disponible va d'abord à la plus ancienne dette du véhicule")
-    void vehicule_mutualisation_par_anteriorite() {
-        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 5_000));
-        creancesDuVehicule(
-                creanceDe(TROISIEME, 300L, 4_000, DEBUT.minusDays(10)),
-                creanceDe(AUTRE, 100L, 4_000, DEBUT.minusDays(30)));
-
-        List<DecompteBeneficiaire> decomptes =
-                useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
-
-        // La dette d'Ibrahim (J-30) passe avant celle de Salif (J-10), quel que
-        // soit l'ordre dans lequel la vue les a rendues.
-        assertThat(decompteDe(decomptes, AUTRE).getReliquat()).isEqualByComparingTo("0");
-        assertThat(decompteDe(decomptes, TROISIEME).getReliquat()).isEqualByComparingTo("3000");
-        assertThat(decompteDe(decomptes, CHAUFFEUR).getTotalCompense()).isEqualByComparingTo("5000");
+        assertThat(decompteDe(decomptes, CHAUFFEUR).getNet()).isEqualByComparingTo("7000");
+        // Ibrahim reste à l'écran : il doit toujours.
+        assertThat(decompteDe(decomptes, AUTRE).getReliquat()).isEqualByComparingTo("6000");
     }
 
     @Test
@@ -547,39 +499,6 @@ class CalculerCompteCourantUseCaseTest {
         DecompteBeneficiaire aya = decomptes.get(0);
         assertThat(aya.getTotalCompense()).isEqualByComparingTo("0");
         assertThat(aya.getNet()).isEqualByComparingTo("10000");
-    }
-
-    @Test
-    @DisplayName("Une créance décochée n'est pas financée par le fonds d'un autre")
-    void vehicule_mutualisation_respecte_la_selection() {
-        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
-        creancesDuVehicule(creanceDe(AUTRE, 100L, 6_000, DEBUT.minusDays(30)));
-
-        List<DecompteBeneficiaire> decomptes = useCase.calculer(
-                PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN,
-                new SelectionArrete(null, Set.of()));
-
-        assertThat(decompteDe(decomptes, CHAUFFEUR).getNet()).isEqualByComparingTo("10000");
-        assertThat(decompteDe(decomptes, AUTRE).getReliquat()).isEqualByComparingTo("6000");
-    }
-
-    @Test
-    @DisplayName("L'aperçu montre la créance couverte par le fonds d'un autre chauffeur")
-    void apercu_creance_couverte_par_un_autre() {
-        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
-        creancesDuVehicule(creanceDe(AUTRE, 100L, 6_000, DEBUT.minusDays(30)));
-
-        ArreteCompte apercu = useCase.construireApercu(
-                PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
-
-        // La ligne existe et porte ce qui l'éteint, alors qu'aucun franc ne
-        // vient de son propre titulaire : c'est ce montant, et non l'allocation
-        // du seul débiteur, qui dit à l'écran que la dette est soldée.
-        assertThat(apercu.getLignes()).filteredOn(l -> l.getSens() == SensArrete.DEBIT)
-                .singleElement()
-                .extracting(LigneArrete::getChauffeurId, LigneArrete::getMontant,
-                        LigneArrete::getRestant)
-                .containsExactly(AUTRE, BigDecimal.valueOf(6_000), BigDecimal.valueOf(6_000));
     }
 
     // ── Dettes du véhicule ──────────────────────────────────────────────────
@@ -667,8 +586,19 @@ class CalculerCompteCourantUseCaseTest {
                 .satisfies(a -> assertThat(a.getMontant()).isEqualByComparingTo("4001"));
     }
 
+    private static PartCollective partOuverte(Long documentId, Long chauffeurId, int du, int regle) {
+        return PartCollective.builder().document(TypeDocumentCreance.CONTRAVENTION).documentId(documentId)
+                .chauffeurId(chauffeurId).du(BigDecimal.valueOf(du)).regle(BigDecimal.valueOf(regle)).build();
+    }
+
+    private void verifieParts(List<DecompteBeneficiaire> decomptes, org.assertj.core.groups.Tuple... attendu) {
+        assertThat(CalculerCompteCourantUseCase.partsCollectives(decomptes))
+                .extracting(PartCollective::getChauffeurId, p -> p.part().intValue(), p -> p.getRegle().intValue())
+                .containsExactlyInAnyOrder(attendu);
+    }
+
     @Test
-    @DisplayName("Celui qui ne peut pas couvrir sa part donne ce qu'il a, l'autre complète")
+    @DisplayName("Celui qui ne peut pas couvrir sa part la doit encore ; son collègue ne complète pas")
     void dette_collective_part_insuffisante() {
         cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000), cotisationDe(AUTRE, 2L, 1_000));
         creancesDuVehicule(detteDuVehicule(900L, 6_000, DEBUT.minusDays(30)));
@@ -676,24 +606,105 @@ class CalculerCompteCourantUseCaseTest {
         List<DecompteBeneficiaire> decomptes =
                 useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
 
+        assertThat(decompteDe(decomptes, CHAUFFEUR).getNet()).isEqualByComparingTo("7000");
         assertThat(decompteDe(decomptes, AUTRE).getNet()).isEqualByComparingTo("0");
-        assertThat(decompteDe(decomptes, CHAUFFEUR).partDettesCollectives()).isEqualByComparingTo("5000");
-        assertThat(decompteDe(decomptes, CHAUFFEUR).getNet()).isEqualByComparingTo("5000");
+        verifieParts(decomptes, tuple(CHAUFFEUR, 3_000, 3_000), tuple(AUTRE, 3_000, 1_000));
     }
 
     @Test
-    @DisplayName("Les dettes collectives passent avant les dettes propres des collègues")
-    void dette_collective_avant_les_dettes_des_autres() {
-        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 5_000));
-        creancesDuVehicule(
-                creanceDe(AUTRE, 100L, 4_000, DEBUT.minusDays(40)),
-                detteDuVehicule(900L, 3_000, DEBUT.minusDays(5)));
+    @DisplayName("L'arrêté suivant réclame le reste à celui qui le doit, sans le rediviser")
+    void dette_collective_reprise_par_son_debiteur() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000), cotisationDe(AUTRE, 2L, 10_000));
+        creancesDuVehicule(detteDuVehicule(900L, 2_000, DEBUT.minusDays(30)),
+                detteDuVehicule(901L, 4_000, DEBUT.plusDays(1)));
+        when(arreteCompteRepository.findPartsCollectivesOuvertes(VEHICULE))
+                .thenReturn(List.of(partOuverte(900L, AUTRE, 3_000, 1_000)));
 
         List<DecompteBeneficiaire> decomptes =
                 useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN);
 
-        assertThat(decompteDe(decomptes, CHAUFFEUR).partDettesCollectives()).isEqualByComparingTo("3000");
-        assertThat(decompteDe(decomptes, AUTRE).getReliquat()).isEqualByComparingTo("2000");
+        // Aya est à jour de la 900 : elle ne doit que sa moitié de la 901.
+        assertThat(decompteDe(decomptes, CHAUFFEUR).getNet()).isEqualByComparingTo("8000");
+        assertThat(decompteDe(decomptes, AUTRE).getNet()).isEqualByComparingTo("6000");
+    }
+
+    @Test
+    @DisplayName("Payé en partie hors arrêté, le reste réclamé baisse ; augmenté, le surplus se divise")
+    void dette_collective_reste_modifie() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000), cotisationDe(AUTRE, 2L, 10_000));
+        creancesDuVehicule(detteDuVehicule(900L, 1_500, DEBUT.minusDays(30)));
+        when(arreteCompteRepository.findPartsCollectivesOuvertes(VEHICULE)).thenReturn(List.of(
+                partOuverte(900L, AUTRE, 3_000, 1_000), partOuverte(900L, TROISIEME, 1_000, 0)));
+        // 3 000 dus, il n'en reste que 1 500 : chacun la moitié de ce qu'il devait.
+        // Salif, qui n'a pas cotisé, doit toujours sa part.
+        verifieParts(useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN),
+                tuple(AUTRE, 1_000, 1_000), tuple(TROISIEME, 500, 0));
+
+        creancesDuVehicule(detteDuVehicule(900L, 4_000, DEBUT.minusDays(30)));
+        verifieParts(useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN),
+                tuple(CHAUFFEUR, 500, 500), tuple(AUTRE, 2_500, 2_500), tuple(TROISIEME, 1_000, 0));
+    }
+
+    @Test
+    @DisplayName("Seul à avoir cotisé, il règle ce qu'il peut mais ne doit pas tout le reste")
+    void dette_collective_seul_cotisant() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 2_500));
+        creancesDuVehicule(detteDuVehicule(900L, 4_000, DEBUT.minusDays(30)));
+
+        verifieParts(useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN),
+                tuple(CHAUFFEUR, 2_500, 2_500));
+    }
+
+    @Test
+    @DisplayName("Décocher les cotisations d'un chauffeur ne reporte pas sa part sur l'autre")
+    void dette_collective_equipe_avant_selection() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000), cotisationDe(AUTRE, 2L, 10_000));
+        creancesDuVehicule(detteDuVehicule(900L, 4_000, DEBUT.minusDays(30)));
+
+        verifieParts(useCase.calculer(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN,
+                        new SelectionArrete(Set.of(1L), null)),
+                tuple(CHAUFFEUR, 2_000, 2_000), tuple(AUTRE, 2_000, 0));
+    }
+
+    @Test
+    @DisplayName("Contraventions individuelles : sans conducteur connu, personne ne la paie")
+    void contravention_sans_conducteur_non_reglee() {
+        when(vehiculeRepository.findById(VEHICULE)).thenReturn(Optional.of(new Vehicule()));
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 10_000));
+        creancesDuVehicule(detteDuVehicule(900L, 4_000, DEBUT.plusDays(1)));
+
+        ArreteCompte arrete = useCase.simuler(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN, SelectionArrete.tout());
+
+        assertThat(arrete.getReglements()).singleElement()
+                .satisfies(r -> assertThat(r.getMontantNet()).isEqualByComparingTo("10000"));
+        assertThat(arrete.getDettesRestantes()).singleElement()
+                .satisfies(d -> assertThat(d.getReste()).isEqualByComparingTo("4000"));
+    }
+
+    @Test
+    @DisplayName("Deux chauffeurs, l'un débiteur : chacun ses dettes et sa moitié des contraventions")
+    void decompte_complet_de_deux_chauffeurs() {
+        cotisationsDuVehicule(cotisationDe(CHAUFFEUR, 1L, 19_830), cotisationDe(AUTRE, 2L, 18_770));
+        List<LigneCreance> dettes = new java.util.ArrayList<>(List.of(
+                creanceDe(CHAUFFEUR, 1L, 13_000, DEBUT.minusDays(12)),
+                creanceDe(CHAUFFEUR, 2L, 4_000, DEBUT.minusDays(2)),
+                creanceDe(CHAUFFEUR, 3L, 1_000, DEBUT.plusDays(15)),
+                creanceDe(AUTRE, 4L, 1_000, DEBUT.plusDays(22)),
+                creanceDe(CHAUFFEUR, 5L, 21_000, DEBUT.plusDays(23)),
+                creanceDe(CHAUFFEUR, 6L, 21_000, DEBUT.plusDays(27))));
+        int[] contraventions = {3_000, 5_000, 5_000, 5_000, 5_000, 3_000, 3_000, 3_000, 3_000};
+        for (int i = 0; i < contraventions.length; i++) {
+            dettes.add(detteDuVehicule(900L + i, contraventions[i], DEBUT.plusDays(i)));
+        }
+        creancesDuVehicule(dettes.toArray(LigneCreance[]::new));
+
+        ArreteCompte arrete = useCase.simuler(PerimetreArrete.VEHICULE, VEHICULE, DEBUT, FIN, SelectionArrete.tout());
+
+        assertThat(arrete.getReglements())
+                .extracting(r -> r.getMontantNet().intValue(), r -> r.getPartDettesCollectives().intValue())
+                .containsExactly(tuple(0, 2_830), tuple(270, 17_500));
+        assertThat(arrete.getDettesRestantes().stream().mapToInt(d -> d.getReste().intValue()).sum())
+                .isEqualTo(57_670);
     }
 
     @Test

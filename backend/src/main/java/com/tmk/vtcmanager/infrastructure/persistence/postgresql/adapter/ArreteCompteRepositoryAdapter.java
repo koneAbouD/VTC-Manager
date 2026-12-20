@@ -4,6 +4,7 @@ import com.tmk.vtcmanager.application.domain.arrete.ArreteCompte;
 import com.tmk.vtcmanager.application.domain.arrete.ChauffeurArrete;
 import com.tmk.vtcmanager.application.domain.arrete.DetteRestanteArrete;
 import com.tmk.vtcmanager.application.domain.arrete.LigneArrete;
+import com.tmk.vtcmanager.application.domain.arrete.PartCollective;
 import com.tmk.vtcmanager.application.domain.arrete.PerimetreArrete;
 import com.tmk.vtcmanager.application.domain.arrete.ReglementArrete;
 import com.tmk.vtcmanager.application.domain.arrete.SensArrete;
@@ -97,6 +98,16 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
             .immatriculation(rs.getString("immatriculation"))
             .dateDocument(rs.getDate("date_document") != null
                     ? rs.getDate("date_document").toLocalDate() : null)
+            .build();
+
+    private static final RowMapper<PartCollective> PART_MAPPER = (rs, i) -> PartCollective.builder()
+            .arreteId(rs.getLong("arrete_id"))
+            .document(TypeDocumentCreance.valueOf(rs.getString("document_type")))
+            .documentId(rs.getLong("document_id"))
+            .chauffeurId(rs.getLong("chauffeur_id"))
+            .chauffeurNom(rs.getString("chauffeur_nom"))
+            .du(rs.getBigDecimal("du"))
+            .regle(rs.getBigDecimal("regle"))
             .build();
 
     private static final RowMapper<ReglementArrete> REGLEMENT_MAPPER = (rs, i) -> ReglementArrete.builder()
@@ -199,6 +210,43 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
     }
 
     @Override
+    public void enregistrerPartsCollectives(List<PartCollective> parts) {
+        jdbcTemplate.batchUpdate("""
+                INSERT INTO parts_collectives_arrete
+                    (arrete_id, document_type, document_id, chauffeur_id, du, regle, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, NOW())
+                """,
+                parts, parts.size(),
+                (ps, p) -> {
+                    ps.setLong(1, p.getArreteId());
+                    ps.setString(2, p.getDocument().name());
+                    ps.setLong(3, p.getDocumentId());
+                    ps.setLong(4, p.getChauffeurId());
+                    ps.setBigDecimal(5, p.part());
+                    ps.setBigDecimal(6, p.getRegle());
+                });
+    }
+
+    @Override
+    public List<PartCollective> findPartsCollectivesOuvertes(Long vehiculeId) {
+        return jdbcTemplate.query("""
+                SELECT p.*, NULLIF(TRIM(CONCAT(ch.prenom, ' ', ch.nom)), '') AS chauffeur_nom
+                FROM parts_collectives_arrete p
+                JOIN (SELECT d.document_type, d.document_id, MAX(d.arrete_id) AS arrete_id
+                      FROM parts_collectives_arrete d
+                      JOIN arretes_compte a ON a.id = d.arrete_id
+                      WHERE a.statut = 'VALIDE' AND a.perimetre = 'VEHICULE' AND a.perimetre_id = ?
+                      GROUP BY d.document_type, d.document_id) dernier
+                  ON dernier.document_type = p.document_type
+                 AND dernier.document_id = p.document_id
+                 AND dernier.arrete_id = p.arrete_id
+                LEFT JOIN chauffeurs ch ON ch.id = p.chauffeur_id
+                WHERE p.du > p.regle
+                ORDER BY p.chauffeur_id, p.id
+                """, PART_MAPPER, vehiculeId);
+    }
+
+    @Override
     public Optional<ArreteCompte> findById(Long id) {
         List<ArreteCompte> entetes = jdbcTemplate.query(
                 SELECT_ENTETE + " WHERE a.id = ?", ARRETE_MAPPER, id);
@@ -256,6 +304,13 @@ public class ArreteCompteRepositoryAdapter implements ArreteCompteRepository {
                 WHERE d.arrete_id = ?
                 ORDER BY date_document NULLS LAST, d.id
                 """, DETTE_MAPPER, id));
+        arrete.setPartsCollectives(jdbcTemplate.query("""
+                SELECT p.*, NULLIF(TRIM(CONCAT(ch.prenom, ' ', ch.nom)), '') AS chauffeur_nom
+                FROM parts_collectives_arrete p
+                LEFT JOIN chauffeurs ch ON ch.id = p.chauffeur_id
+                WHERE p.arrete_id = ?
+                ORDER BY p.id
+                """, PART_MAPPER, id));
         return Optional.of(arrete);
     }
 

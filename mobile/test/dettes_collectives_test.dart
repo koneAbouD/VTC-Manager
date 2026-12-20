@@ -29,6 +29,14 @@ LigneArrete _cotisation(int id, int chauffeur, double montant) => LigneArrete(
     montant: montant,
     sens: 'CREDIT');
 
+PartCollective _part(int id, int chauffeur, double du, {double? ferme}) =>
+    PartCollective(
+        document: 'CONTRAVENTION',
+        documentId: id,
+        chauffeurId: chauffeur,
+        du: du,
+        duFerme: ferme ?? du);
+
 ReglementArrete _reglement(int id, String nom) => ReglementArrete(
     chauffeurId: id,
     chauffeurNom: nom,
@@ -96,15 +104,17 @@ void main() {
               sens: 'DEBIT'),
         ],
         reglements: [_reglement(3, 'Aya Traoré'), _reglement(9, 'Koffi Yao')],
+        partsCollectives: [_part(900, 3, 3000), _part(900, 9, 3000)],
       ),
     );
 
-    // 3 000 chacun. Koffi n'a que 1 000 : Aya complète, et « Autres » le dit.
+    // 3 000 chacun. Koffi n'a que 1 000 : il doit encore 2 000, Aya ne complète pas.
     expect(_rangee(tester, '– Collectives'), ['3 000', '3 000', '6 000']);
-    expect(_rangee(tester, '– Autres'), ['2 000', '-2 000', '0']);
-    expect(_rangee(tester, '= À verser'), ['5 000', '0', '5 000']);
+    expect(find.text('– Autres'), findsNothing);
+    expect(_rangee(tester, '= À verser'), ['7 000', '0', '7 000']);
+    expect(_rangee(tester, 'Reste dû'), ['0', '2 000', '2 000']);
     expect(
-        find.text('Verser ${CurrencyFormatter.format(5000)}'), findsOneWidget);
+        find.text('Verser ${CurrencyFormatter.format(7000)}'), findsOneWidget);
   });
 
   testWidgets('antérieures, puis collectives, puis individuelles',
@@ -142,17 +152,20 @@ void main() {
           dette(200, DateTime(2026, 8, 2), 5000, chauffeur: 3),
           dette(900, DateTime(2026, 8, 6), 4000),
         ],
+        // Seul à avoir cotisé : il règle ce qu'il peut, l'équipe doit le reste.
+        partsCollectives: [_part(900, 3, 4000, ferme: 0)],
         reglements: [_reglement(3, 'Aya Traoré')],
       ),
     );
 
     // 10 000 − 7 000 de juillet : la contravention passe avant la recette du mois.
-    expect(_rangee(tester, '– Antérieures'), ['7 000', '7 000']);
-    expect(_rangee(tester, '– Collectives'), ['3 000', '3 000']);
-    expect(_rangee(tester, '– Individuelles'), ['0', '0']);
+    expect(_rangee(tester, '– Antérieures'), ['7 000', '0', '7 000']);
+    expect(_rangee(tester, '– Collectives'), ['3 000', '1 000', '4 000']);
+    expect(_rangee(tester, '– Individuelles'), ['5 000', '0', '5 000']);
+    expect(_rangee(tester, 'Reste dû'), ['5 000', '1 000', '6 000']);
   });
 
-  testWidgets('les dettes postérieures aux cotisations cochées disparaissent',
+  testWidgets('les cotisations ne se cochent pas, les dettes postérieures n\'y sont pas',
       (tester) async {
     LigneArrete ligne(String document, int id, DateTime date, double montant) =>
         LigneArrete(
@@ -176,22 +189,22 @@ void main() {
         totalRestitue: 0,
         lignes: [
           ligne('COTISATION', 1, DateTime(2026, 8, 4), 10000),
-          ligne('COTISATION', 2, DateTime(2026, 9, 4), 5000),
           ligne('RECETTE', 100, DateTime(2026, 8, 31), 3000),
           ligne('PENALITE', 200, DateTime(2026, 9, 1), 2000),
         ],
         reglements: [_reglement(3, 'Aya Traoré')],
       ),
     );
-    expect(
-        find.text('Verser ${CurrencyFormatter.format(10000)}'), findsOneWidget);
-
-    // Sans la cotisation de septembre, l'arrêté finit le 31 août.
-    await tester.tap(find.byType(Checkbox).at(1));
-    await tester.pumpAndSettle();
-    expect(find.byType(Checkbox), findsNWidgets(3));
+    // Seule la recette d'août se coche ; la pénalité de septembre attend.
+    expect(find.byType(Checkbox), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
     expect(
         find.text('Verser ${CurrencyFormatter.format(7000)}'), findsOneWidget);
+
+    await tester.tap(find.text('Rien'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Verser ${CurrencyFormatter.format(10000)}'), findsOneWidget);
   });
 
   testWidgets('la restitution par chauffeur rappelle les dettes collectives',
