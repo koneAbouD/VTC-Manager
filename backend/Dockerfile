@@ -9,8 +9,14 @@ WORKDIR /build
 # 1) Résolution des dépendances en couche cachée (rebuild rapide si seul le code change)
 #    Pas de --mount=type=cache : GitHub Actions conserve les couches, pas ces montages,
 #    et chaque build retéléchargeait tout depuis Maven Central (erreurs 429).
+#    go-offline oublie une partie des dépendances : empaqueter une classe vide
+#    les récupère dans cette même couche.
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline
+RUN mvn -B -q dependency:go-offline \
+&& mkdir -p src/main/java \
+&& echo "class Vide { public static void main(String[] a) {} }" > src/main/java/Vide.java \
+&& mvn -B -q package -DskipTests \
+&& rm -rf src target
 
 # 2) Compilation et packaging (tests ignorés ici : à exécuter dans la CI)
 COPY src ./src
