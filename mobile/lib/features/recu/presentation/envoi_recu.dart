@@ -41,6 +41,8 @@ Future<IssueEnvoiPdf> envoyerRecuPdf({
       recu = recu.avecSituation(
           resteDu: serveur.resteDu,
           detteTotale: serveur.detteTotale,
+          dettes: serveur.dettes,
+          journeeAVenir: serveur.journeeAVenir,
           auVolant: serveur.auVolant);
     }
   }

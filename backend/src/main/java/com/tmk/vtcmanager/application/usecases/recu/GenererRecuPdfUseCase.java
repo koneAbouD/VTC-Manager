@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Produit le reçu PDF des écritures données : celles d'un versement, ou toutes
@@ -144,31 +145,29 @@ public class GenererRecuPdfUseCase {
                         .distinct().toList(),
                 List.copyOf(lignes),
                 resteDuJour(chauffeur == null ? null : chauffeur.getId(), imputations),
-                chauffeur == null || chauffeur.getId() == null ? null : totalCreances(chauffeur.getId()),
+                chauffeur == null || chauffeur.getId() == null ? null : creances(chauffeur.getId()),
                 auVolant(chauffeur),
                 LocalDateTime.now());
     }
 
     /**
-     * Le total des créances du chauffeur, lu comme le module Créances le lit :
-     * sur {@code v_creances_chauffeurs}, où le réglé se recompte sur les
+     * Ce que le chauffeur doit encore, lu comme le module Créances le lit : sur {@code v_creances_chauffeurs}, où le réglé se recompte sur les
      * encaissements non annulés (et non sur les colonnes dénormalisées
      * {@code montant_encaisse} / {@code statut}, qui décrochent), et où entrent
-     * recettes et pénalités échues — auxquelles s'ajoute le reste à verser
-     * sur ses cotisations échues, ni annulées ni restituées, que la vue ne porte pas : le
+     * recettes et pénalités échues — auxquelles s'ajoutent
+     * ses cotisations échues non versées, ni annulées ni restituées, que la vue ne porte pas : le
      * reçu dit au chauffeur tout ce qu'il lui reste à verser. Les
      * contraventions n'y sont pas : le reçu ne parle que de ce que le
      * chauffeur doit sur son exploitation (le module Créances, lui, les garde).
-     * Lu après l'encaissement, ce total tient déjà compte du reçu.
+     * Lu après l'encaissement, ce reste tient déjà compte du reçu.
      */
-    private BigDecimal totalCreances(Long chauffeurId) {
-        BigDecimal creances = creanceRepository.getLignesCreance(chauffeurId).stream()
-                .filter(l -> l.getDocument() != TypeDocumentCreance.CONTRAVENTION)
-                .map(LigneCreance::getRestant)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal cotisations = creanceRepository.getResteCotisations(chauffeurId);
-        return cotisations == null ? creances : creances.add(cotisations);
+    private List<LigneCreance> creances(Long chauffeurId) {
+        return Stream.concat(
+                        creanceRepository.getLignesCreance(chauffeurId).stream()
+                                .filter(l -> l.getDocument() != TypeDocumentCreance.CONTRAVENTION),
+                        creanceRepository.getCotisationsOuvertes(chauffeurId).stream())
+                .filter(l -> l.getRestant() != null && l.getRestant().signum() > 0)
+                .toList();
     }
 
     /**

@@ -26,6 +26,26 @@ class LigneRecu {
   const LigneRecu({required this.libelle, required this.montant});
 }
 
+/// Ce que le chauffeur doit payer, dans l'ordre où le rappel le présente.
+enum NatureDette {
+  recette('Recettes'),
+  cotisation('Cotisations'),
+  penalite('Pénalités');
+
+  final String titre;
+  const NatureDette(this.titre);
+}
+
+/// Une dette encore ouverte : sa nature, sa journée, ce qu'il en reste à payer.
+class DetteRecu {
+  final NatureDette nature;
+  final DateTime journee;
+  final double reste;
+
+  const DetteRecu(
+      {required this.nature, required this.journee, required this.reste});
+}
+
 /// De quoi rédiger le reçu d'un versement, qu'il solde une seule journée ou
 /// plusieurs d'un même geste de caisse.
 class RecuPaiement {
@@ -56,6 +76,14 @@ class RecuPaiement {
   /// ne dit alors jamais « à jour ».
   final double? detteTotale;
 
+  /// Le détail de [detteTotale], dette par dette. Vide quand le serveur ne l'a
+  /// pas donné : le reçu s'en tient alors au total.
+  final List<DetteRecu> dettes;
+
+  /// Le reçu couvre une journée à venir, payée d'avance. Son reste n'est pas
+  /// encore échu : absent de [dettes], il se dit à part.
+  final bool journeeAVenir;
+
   /// En service, le chauffeur roule aujourd'hui (vrai) ou c'est son tour de
   /// repos (faux) ; nul pour tout autre statut ou quand le serveur ne l'a pas
   /// dit. Il choisit le mot de la fin : bonne route, bon repos, ou merci seul.
@@ -70,15 +98,21 @@ class RecuPaiement {
     this.reference,
     this.resteDu,
     this.detteTotale,
+    this.dettes = const [],
+    this.journeeAVenir = false,
     this.auVolant,
   });
 
   /// Le même reçu, avec ce que le serveur sait du chauffeur aujourd'hui : le
-  /// reste du jour, le total de ses créances et s'il roule. Le reste du jour
+  /// reste du jour, ses créances et leur total, et s'il roule. Le reste du jour
   /// du serveur prime : il compte aussi la créance du jour que le versement
   /// n'a pas touchée.
   RecuPaiement avecSituation(
-          {double? resteDu, double? detteTotale, bool? auVolant}) =>
+          {double? resteDu,
+          double? detteTotale,
+          List<DetteRecu> dettes = const [],
+          bool journeeAVenir = false,
+          bool? auVolant}) =>
       RecuPaiement(
         chauffeur: chauffeur,
         vehicule: vehicule,
@@ -88,6 +122,8 @@ class RecuPaiement {
         reference: reference,
         resteDu: resteDu ?? this.resteDu,
         detteTotale: detteTotale,
+        dettes: dettes,
+        journeeAVenir: journeeAVenir,
         auVolant: auVolant,
       );
 
@@ -121,11 +157,11 @@ String composerRecu(RecuPaiement recu, {bool avecPieceJointe = false}) {
     prenom == null ? 'Bonjour,' : 'Bonjour $prenom,',
     if (recu.lignes.length == 1) ...[
       '$reception.',
-      '• ${recu.lignes.single.libelle}',
+      '✅ ${recu.lignes.single.libelle}',
     ] else ...[
       '$reception :',
       for (final ligne in recu.lignes)
-        '• ${ligne.libelle} : ${montantRecu(ligne.montant)}',
+        '✅ ${ligne.libelle} : ${montantRecu(ligne.montant)}',
     ],
   ];
 
@@ -143,36 +179,78 @@ String composerRecu(RecuPaiement recu, {bool avecPieceJointe = false}) {
     ['✅ *Paiement reçu — $nomEntrepriseRecu*'],
     corps,
     solde,
-    if (_ligneCreances(recu) case final creances?) [creances],
+    ..._rappelDettes(recu),
     if (avecPieceJointe) ['📎 Le reçu détaillé vous est envoyé en PDF.'],
     [_motDeLaFin(recu.auVolant)],
   ].where((bloc) => bloc.isNotEmpty).map((bloc) => bloc.join('\n')).join('\n\n');
 }
 
-/// Le reste à payer sur la recette et la cotisation du jour, seulement : les
-/// autres journées se disent dans le total des créances. Rien quand ce reste
-/// est soldé ou inconnu.
+/// Le reste à payer sur la recette et la cotisation du jour, seulement. Rien
+/// quand ce reste est soldé ou inconnu, ni quand le détail des dettes le porte
+/// déjà : dit deux fois, il se lirait comme deux sommes à payer.
 String? _ligneResteDuJour(RecuPaiement recu) {
   final reste = recu.resteDu;
   if (reste == null || reste <= 0) return null;
+  if (recu.dettes.isNotEmpty && !recu.journeeAVenir) return null;
   return 'Reste à payer (recette et cotisation du jour) : '
       '*${montantRecu(reste)}*';
 }
 
-/// Le rappel du total des créances du chauffeur, en paragraphe à part. « À
-/// jour » seulement quand il est nul et que le jour est soldé ; inconnu, il
-/// se tait — on ne peut rien affirmer.
-String? _ligneCreances(RecuPaiement recu) {
+/// Au-delà, les journées d'une même nature se résument en une ligne : le
+/// message doit rester lisible sur un téléphone.
+const int _maxDettesParNature = 5;
+
+/// Le rappel de ce que le chauffeur doit encore : le total d'abord, puis le
+/// détail par nature, de la plus ancienne journée à la plus récente. Chaque
+/// sous-total est la somme de ses lignes, et le total celle des sous-totaux.
+///
+/// « À jour » seulement quand le total est nul et que le jour est soldé ;
+/// inconnu, il se tait — on ne peut rien affirmer.
+List<List<String>> _rappelDettes(RecuPaiement recu) {
   final total = recu.detteTotale;
-  if (total == null) return null;
-  if (total > 0) {
-    return '📌 Total de vos créances à ce jour : *${montantRecu(total)}*';
+  if (total == null) return const [];
+  if (total <= 0) {
+    final reste = recu.resteDu;
+    return [
+      [
+        reste == null || reste <= 0
+            ? 'Vous êtes à jour.'
+            : 'Aucune autre créance en cours.'
+      ],
+    ];
   }
-  final reste = recu.resteDu;
-  return reste == null || reste <= 0
-      ? 'Vous êtes à jour.'
-      : 'Aucune autre créance en cours.';
+  return [
+    ['📌 *Il vous reste à payer : ${montantRecu(total)}*'],
+    for (final nature in NatureDette.values)
+      if (recu.dettes.where((d) => d.nature == nature).toList()
+          case final dettes when dettes.isNotEmpty)
+        _dettesDeNature(nature, dettes),
+  ];
 }
+
+List<String> _dettesDeNature(NatureDette nature, List<DetteRecu> dettes) {
+  dettes.sort((a, b) => a.journee.compareTo(b.journee));
+  // Une seule de trop : autant l'écrire que de la résumer.
+  final visibles = dettes.length <= _maxDettesParNature + 1
+      ? dettes
+      : dettes.take(_maxDettesParNature).toList();
+  final autres = dettes.skip(visibles.length).toList();
+  return [
+    '*${nature.titre} : ${montantRecu(_somme(dettes))}*',
+    for (final d in visibles)
+      '❌ ${_jourDeDette(d.journee)} : ${montantRecu(d.reste)}',
+    if (autres.isNotEmpty)
+      '❌ ${autres.length} autres plus récentes : ${montantRecu(_somme(autres))}',
+  ];
+}
+
+double _somme(List<DetteRecu> dettes) => dettes.fold(0, (t, d) => t + d.reste);
+
+const _joursSemaine = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
+
+/// « mar. 08/09/2026 », comme sur le décompte d'un arrêté.
+String _jourDeDette(DateTime jour) =>
+    '${_joursSemaine[jour.weekday - 1]} ${_dateFmt.format(jour)}';
 
 /// « Bonne route » à qui roule aujourd'hui, « bon repos » à qui est de repos ;
 /// à tout autre — en congé, sans véhicule, ou inconnu — un merci seul.

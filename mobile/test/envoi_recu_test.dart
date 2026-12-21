@@ -191,12 +191,20 @@ void main() {
     expect(appelsNatifs, isEmpty);
   });
 
-  test('le serveur donne le reste du jour et le total des créances',
+  test('le serveur donne le total des créances et leur détail',
       () async {
     final recus = _Recus(Right(pdf))
       ..lecture = Right(RecuEcritures(
           recu: recu.avecSituation(
-              resteDu: 1500, detteTotale: 12000, auVolant: false),
+              resteDu: 1500,
+              detteTotale: 12000,
+              dettes: [
+                DetteRecu(
+                    nature: NatureDette.recette,
+                    journee: DateTime(2026, 9, 5),
+                    reste: 12000),
+              ],
+              auVolant: false),
           telephone: '0712345678'));
 
     await envoyerRecuPdf(
@@ -207,12 +215,10 @@ void main() {
         ouvrirConversation: ouvrir,
         enregistrerFichier: enregistrer);
 
-    expect(
-        conversations.single.$2,
-        contains('Reste à payer (recette et cotisation du jour) : '
-            '*${montantRecu(1500)}*'));
     expect(conversations.single.$2,
-        contains('📌 Total de vos créances à ce jour : *${montantRecu(12000)}*'));
+        contains('❌ sam. 05/09/2026 : ${montantRecu(12000)}'));
+    expect(conversations.single.$2,
+        contains('📌 *Il vous reste à payer : ${montantRecu(12000)}*'));
     expect(conversations.single.$2, isNot(contains('à jour')));
     expect(conversations.single.$2, endsWith('Merci et bon repos !'));
   });

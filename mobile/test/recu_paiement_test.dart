@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:vtc_manager/core/utils/recu_paiement.dart';
+import 'package:vtc_manager/features/recu/data/models/recu_ecritures_model.dart';
 
 /// Le reçu est ce que le chauffeur garde du versement : il doit dire d'emblée
 /// ce qui a été reçu, pour quoi, et ce qui reste — sans jamais afficher un champ
@@ -14,6 +15,8 @@ void main() {
     String? reference,
     double? resteDu,
     double? detteTotale,
+    List<DetteRecu> dettes = const [],
+    bool journeeAVenir = false,
     bool? auVolant = true,
   }) =>
       RecuPaiement(
@@ -26,6 +29,8 @@ void main() {
         reference: reference,
         resteDu: resteDu,
         detteTotale: detteTotale,
+        dettes: dettes,
+        journeeAVenir: journeeAVenir,
         auVolant: auVolant,
       );
 
@@ -36,7 +41,7 @@ void main() {
     expect(texte, contains('Bonjour Jean,'));
     expect(texte,
         contains('nous avons bien reçu *${montantRecu(15000)}* le 11/09/2026 en espèces.'));
-    expect(texte, contains('• Recette du 10/09/2026'));
+    expect(texte, contains('✅ Recette du 10/09/2026'));
     expect(texte, endsWith('Merci et bonne route !'));
   });
 
@@ -52,9 +57,9 @@ void main() {
     ]));
 
     expect(texte, contains('*${montantRecu(17000)}* le 11/09/2026 en espèces :'));
-    expect(texte, contains('• Recette du 10/09/2026 : ${montantRecu(15000)}'));
+    expect(texte, contains('✅ Recette du 10/09/2026 : ${montantRecu(15000)}'));
     expect(texte,
-        contains('• Cotisation carburant du 10/09/2026 : ${montantRecu(2000)}'));
+        contains('✅ Cotisation carburant du 10/09/2026 : ${montantRecu(2000)}'));
   });
 
   test('Mobile Money se lit dans la phrase', () {
@@ -74,7 +79,7 @@ void main() {
     expect(texte, isNot(contains('à jour')));
     expect(texte, isNot(contains('Reste à payer')));
     expect(texte,
-        contains('\n\n📌 Total de vos créances à ce jour : *${montantRecu(12000)}*\n\n'));
+        contains('\n\n📌 *Il vous reste à payer : ${montantRecu(12000)}*\n\n'));
   });
 
   test('reste du jour et total des créances se disent séparément', () {
@@ -82,7 +87,74 @@ void main() {
     expect(texte,
         contains('Reste à payer (recette et cotisation du jour) : *${montantRecu(1500)}*'));
     expect(texte,
-        contains('📌 Total de vos créances à ce jour : *${montantRecu(12000)}*'));
+        contains('📌 *Il vous reste à payer : ${montantRecu(12000)}*'));
+  });
+
+  group('détail des dettes', () {
+    DetteRecu dette(NatureDette nature, int jour, double reste) => DetteRecu(
+        nature: nature, journee: DateTime(2026, 9, jour), reste: reste);
+
+    test('par nature, de la plus ancienne à la plus récente, sous-totaux dits',
+        () {
+      final texte = composerRecu(recu(resteDu: 1500, detteTotale: 13500, dettes: [
+        dette(NatureDette.penalite, 7, 2000),
+        dette(NatureDette.cotisation, 10, 1500),
+        dette(NatureDette.recette, 8, 6000),
+        dette(NatureDette.recette, 5, 4000),
+      ]));
+
+      expect(
+          texte,
+          contains('📌 *Il vous reste à payer : ${montantRecu(13500)}*\n\n'
+              '*Recettes : ${montantRecu(10000)}*\n'
+              '❌ sam. 05/09/2026 : ${montantRecu(4000)}\n'
+              '❌ mar. 08/09/2026 : ${montantRecu(6000)}\n\n'
+              '*Cotisations : ${montantRecu(1500)}*\n'
+              '❌ jeu. 10/09/2026 : ${montantRecu(1500)}\n\n'
+              '*Pénalités : ${montantRecu(2000)}*\n'
+              '❌ lun. 07/09/2026 : ${montantRecu(2000)}\n\n'));
+      // Le reste du jour est déjà dans le détail.
+      expect(texte, isNot(contains('cotisation du jour')));
+    });
+
+    test('les journées en trop se résument, sans rien perdre du total', () {
+      final texte = composerRecu(recu(detteTotale: 8000, dettes: [
+        for (var j = 1; j <= 8; j++) dette(NatureDette.cotisation, j, 1000),
+      ]));
+      expect('❌ '.allMatches(texte), hasLength(6));
+      expect(texte, contains('*Cotisations : ${montantRecu(8000)}*'));
+      expect(texte, contains('❌ 3 autres plus récentes : ${montantRecu(3000)}'));
+    });
+
+    test('une journée payée d\'avance garde son reste à part', () {
+      final texte = composerRecu(recu(
+          resteDu: 500,
+          journeeAVenir: true,
+          detteTotale: 4000,
+          dettes: [dette(NatureDette.recette, 5, 4000)]));
+      expect(texte, contains('cotisation du jour) : *${montantRecu(500)}*'));
+    });
+
+    test('lu du serveur ; illisible, il laisse le total seul', () {
+      Map<String, dynamic> json(String document) => {
+            'chauffeurNom': 'Jean Kouassi',
+            'lignes': [
+              {'libelle': 'Recette', 'journee': '2026-09-10', 'montant': 15000}
+            ],
+            'detteChauffeur': 4000,
+            'creances': [
+              {'document': document, 'journee': '2026-09-05', 'restant': 4000}
+            ],
+          };
+      final lu = recuEcrituresFromJson(json('COTISATION')).recu;
+      expect(lu.dettes.single.nature, NatureDette.cotisation);
+      expect(lu.dettes.single.reste, 4000);
+      expect(lu.journeeAVenir, isFalse);
+
+      final inconnu = recuEcrituresFromJson(json('AUTRE')).recu;
+      expect(inconnu.dettes, isEmpty);
+      expect(composerRecu(inconnu), contains('reste à payer : ${montantRecu(4000)}'));
+    });
   });
 
   test('aucune créance mais la cotisation du jour reste due : pas « à jour »',

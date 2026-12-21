@@ -1,5 +1,6 @@
 package com.tmk.vtcmanager.application.domain.recu;
 
+import com.tmk.vtcmanager.application.domain.finance.LigneCreance;
 import com.tmk.vtcmanager.application.domain.operation.ModePaiement;
 
 import java.math.BigDecimal;
@@ -19,10 +20,11 @@ import java.util.Objects;
  * @param resteDu ce qui reste à payer sur la recette et la cotisation des
  *                journées couvertes (pour un reçu de pénalité seule : sur ses
  *                créances) ; nul dès qu'une recette au réel l'ignore
- * @param detteChauffeur le total des créances du chauffeur — recettes,
- *                pénalités et cotisations échues (ni annulées ni
+ * @param creances ce que le chauffeur doit encore, document par document :
+ *                recettes, pénalités et cotisations échues (ni annulées ni
  *                restituées), hors contraventions ; nul quand le reçu n'a pas de
- *                chauffeur. C'est lui, avec {@code resteDu}, qui dit s'il est
+ *                chauffeur. Leur total, {@link #detteChauffeur()}, en découle :
+ *                le rappel ne peut pas annoncer une somme qu'il ne détaille pas. C'est lui, avec {@code resteDu}, qui dit s'il est
  *                à jour : solder une journée ne solde pas les autres
  * @param chauffeurAuVolant vrai si le chauffeur est en service et au planning
  *                du jour, faux s'il est en service mais au repos aujourd'hui,
@@ -37,13 +39,20 @@ public record RecuPaiement(
         List<ModePaiement> modesPaiement,
         List<LigneRecuPaiement> lignes,
         BigDecimal resteDu,
-        BigDecimal detteChauffeur,
+        List<LigneCreance> creances,
         Boolean chauffeurAuVolant,
         LocalDateTime emisLe
 ) {
 
     public BigDecimal total() {
         return lignes.stream().map(LigneRecuPaiement::montant)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** Ce que le chauffeur doit encore en tout ; nul quand le reçu n'a pas de chauffeur. */
+    public BigDecimal detteChauffeur() {
+        return creances == null ? null : creances.stream().map(LigneCreance::getRestant)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }

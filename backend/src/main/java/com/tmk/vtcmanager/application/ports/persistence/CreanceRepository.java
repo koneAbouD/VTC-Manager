@@ -44,12 +44,13 @@ public interface CreanceRepository {
     List<LigneCreance> getLignesCreance(Long chauffeurId, FiltreCreances filtre);
 
     /**
-     * Reste à verser, à l'instant, sur les cotisations échues d'un chauffeur :
-     * dû moins encaissements non annulés, cotisations annulées ou restituées exclues. Absente
-     * de la vue des créances (c'est une épargne, pas une dette), elle se lit à
-     * part pour qui veut dire au chauffeur tout ce qu'il lui reste à verser.
+     * Cotisations échues d'un chauffeur qui ne sont pas entièrement versées, de
+     * la plus ancienne à la plus récente : dû moins encaissements non annulés,
+     * cotisations annulées ou restituées exclues. Absentes de la vue des
+     * créances (c'est une épargne, pas une dette), elles se lisent à part pour
+     * qui veut dire au chauffeur tout ce qu'il lui reste à verser.
      */
-    BigDecimal getResteCotisations(Long chauffeurId);
+    List<LigneCreance> getCotisationsOuvertes(Long chauffeurId);
 
     /** Balance âgée agrégée par véhicule, triée par total décroissant. */
     default List<CreanceVehicule> getBalanceAgeeParVehicule() {

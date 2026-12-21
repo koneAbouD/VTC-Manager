@@ -101,7 +101,7 @@ void main() {
 
     expect(recus.single.message, contains('Recette du 10/09/2026'));
     expect(recus.single.message, contains('Cotisation carburant du 10/09/2026'));
-    expect(recus.single.message, contains('• Cotisation carburant du 10/09/2026 : '));
+    expect(recus.single.message, contains('✅ Cotisation carburant du 10/09/2026 : '));
   });
 
   // Une période close ou une caisse comptée fait refuser la ligne : rien n'a

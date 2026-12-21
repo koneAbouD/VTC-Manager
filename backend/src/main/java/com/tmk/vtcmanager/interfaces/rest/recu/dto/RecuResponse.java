@@ -1,5 +1,6 @@
 package com.tmk.vtcmanager.interfaces.rest.recu.dto;
 
+import com.tmk.vtcmanager.application.domain.finance.LigneCreance;
 import com.tmk.vtcmanager.application.domain.operation.ModePaiement;
 import com.tmk.vtcmanager.application.domain.recu.LigneRecuPaiement;
 import com.tmk.vtcmanager.application.domain.recu.RecuPaiement;
@@ -21,6 +22,7 @@ public record RecuResponse(
         BigDecimal total,
         BigDecimal resteDu,
         BigDecimal detteChauffeur,
+        List<Creance> creances,
         Boolean chauffeurAuVolant
 ) {
 
@@ -34,6 +36,13 @@ public record RecuResponse(
             String referencePaiement
     ) {}
 
+    /** Une dette du chauffeur : sa nature, sa journée et ce qui en reste à payer. */
+    public record Creance(
+            String document,
+            LocalDate journee,
+            BigDecimal restant
+    ) {}
+
     public static RecuResponse depuis(RecuPaiement recu) {
         return new RecuResponse(
                 recu.chauffeurNom(),
@@ -44,7 +53,13 @@ public record RecuResponse(
                 recu.total(),
                 recu.resteDu(),
                 recu.detteChauffeur(),
+                recu.creances() == null ? null
+                        : recu.creances().stream().map(RecuResponse::creance).toList(),
                 recu.chauffeurAuVolant());
+    }
+
+    private static Creance creance(LigneCreance c) {
+        return new Creance(c.getDocument().name(), c.getDateReference(), c.getRestant());
     }
 
     private static Ligne ligne(LigneRecuPaiement l) {

@@ -76,7 +76,7 @@ class GenererRecuPdfUseCaseTest {
         planning = mock(ChauffeursAuProgrammeService.class);
         creances = mock(CreanceRepository.class);
         when(creances.getLignesCreance(any())).thenReturn(List.of());
-        when(creances.getResteCotisations(any())).thenReturn(BigDecimal.ZERO);
+        when(creances.getCotisationsOuvertes(any())).thenReturn(List.of());
         useCase = new GenererRecuPdfUseCase(operationRepository, lecture, renderer, recettes, cotisations,
                 planning, creances);
     }
@@ -225,14 +225,17 @@ class GenererRecuPdfUseCaseTest {
                         .restant(new BigDecimal("2000")).build(),
                 LigneCreance.builder().document(TypeDocumentCreance.CONTRAVENTION)
                         .restant(new BigDecimal("25000")).build()));
-        when(creances.getResteCotisations(3L)).thenReturn(new BigDecimal("3000"));
+        when(creances.getCotisationsOuvertes(3L)).thenReturn(List.of(
+                LigneCreance.builder().document(TypeDocumentCreance.COTISATION)
+                        .restant(new BigDecimal("3000")).build()));
 
         RecuPaiement recu = useCase.lire(List.of(501L));
 
         assertThat(recu.resteDu()).isEqualByComparingTo("0");
         assertThat(recu.detteChauffeur()).isEqualByComparingTo("15000");
-        verify(creances).getLignesCreance(3L);
-        verify(creances).getResteCotisations(3L);
+        // Chaque dette du total est détaillée, contravention exclue.
+        assertThat(recu.creances()).extracting(LigneCreance::getDocument).containsExactly(
+                TypeDocumentCreance.RECETTE, TypeDocumentCreance.PENALITE, TypeDocumentCreance.COTISATION);
     }
 
     @Test

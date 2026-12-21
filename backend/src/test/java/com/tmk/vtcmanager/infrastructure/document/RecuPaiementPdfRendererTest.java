@@ -1,5 +1,7 @@
 package com.tmk.vtcmanager.infrastructure.document;
 
+import com.tmk.vtcmanager.application.domain.finance.LigneCreance;
+import com.tmk.vtcmanager.application.domain.finance.TypeDocumentCreance;
 import com.tmk.vtcmanager.application.domain.operation.ModePaiement;
 import com.tmk.vtcmanager.application.domain.recu.LigneRecuPaiement;
 import com.tmk.vtcmanager.application.domain.recu.RecuPaiement;
@@ -75,7 +77,9 @@ class RecuPaiementPdfRendererTest {
     void detteChauffeurNonAffichee() throws Exception {
         RecuPaiement recu = new RecuPaiement("TMK", "Jean Kouassi", "0712345678", List.of("1234 AB 01"),
                 List.of(ModePaiement.ESPECES), List.of(ligne("Recette", NatureImputation.RECETTE, "15000")),
-                BigDecimal.ZERO, new BigDecimal("12000"), null, LocalDateTime.of(2026, 9, 14, 11, 32));
+                BigDecimal.ZERO,
+                List.of(LigneCreance.builder().document(TypeDocumentCreance.RECETTE)
+                        .restant(new BigDecimal("12000")).build()), null, LocalDateTime.of(2026, 9, 14, 11, 32));
 
         assertThat(texte(renderer.renderRecuPdf(recu)))
                 .doesNotContain("Total de vos créances")

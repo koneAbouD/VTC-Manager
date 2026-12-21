@@ -47,9 +47,9 @@ void main() {
       () {
     final texte = composerRecu(recuDuVersement(_versement()));
 
-    expect(texte, contains('• Recette du 10/09/2026 : ${montantRecu(15000)}'));
+    expect(texte, contains('✅ Recette du 10/09/2026 : ${montantRecu(15000)}'));
     expect(texte,
-        contains('• Cotisation carburant du 10/09/2026 : ${montantRecu(2000)}'));
+        contains('✅ Cotisation carburant du 10/09/2026 : ${montantRecu(2000)}'));
     expect(texte, contains('*${montantRecu(17000)}* le 11/09/2026 en espèces'));
     expect(texte, contains('Bonjour Jean,'));
     expect(texte, contains('Reste à payer'));

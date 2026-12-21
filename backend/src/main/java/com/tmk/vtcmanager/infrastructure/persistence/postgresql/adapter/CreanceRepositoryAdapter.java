@@ -202,12 +202,16 @@ public class CreanceRepositoryAdapter implements CreanceRepository {
     }
 
     @Override
-    public BigDecimal getResteCotisations(Long chauffeurId) {
+    public List<LigneCreance> getCotisationsOuvertes(Long chauffeurId) {
         // Même restant que getResteAEncaisser : dû moins encaissements non
         // annulés, ce qui est échu seulement, ni annulé ni restitué.
-        BigDecimal montant = jdbcTemplate.queryForObject("""
-                SELECT COALESCE(SUM(GREATEST(lc.montant_du - enc.regle, 0)), 0)
+        return jdbcTemplate.query("""
+                SELECT 'COTISATION' AS document, lc.id AS document_id, lc.vehicule_id, lc.chauffeur_id,
+                       TRIM(CONCAT(ch.prenom, ' ', ch.nom)) AS chauffeur_nom,
+                       lc.date_cotisation AS date_reference,
+                       lc.montant_du, enc.regle AS montant_regle, lc.montant_du - enc.regle AS restant
                 FROM lignes_cotisation lc
+                JOIN chauffeurs ch ON ch.id = lc.chauffeur_id
                 CROSS JOIN LATERAL (
                     SELECT COALESCE(SUM(e.montant), 0) AS regle
                     FROM encaissements_cotisation e
@@ -217,10 +221,10 @@ public class CreanceRepositoryAdapter implements CreanceRepository {
                 WHERE lc.chauffeur_id = ?
                   AND lc.statut NOT IN ('ANNULEE', 'RESTITUEE')
                   AND lc.annule_le IS NULL
-                  AND lc.montant_du IS NOT NULL
+                  AND lc.montant_du > enc.regle
                   AND lc.date_cotisation <= CURRENT_DATE
-                """, BigDecimal.class, chauffeurId);
-        return montant == null ? BigDecimal.ZERO : montant;
+                ORDER BY lc.date_cotisation, lc.id
+                """, LIGNE_MAPPER, chauffeurId);
     }
 
     @Override

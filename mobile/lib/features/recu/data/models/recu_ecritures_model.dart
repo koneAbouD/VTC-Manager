@@ -46,9 +46,32 @@ RecuEcritures recuEcrituresFromJson(Map<String, dynamic> json) {
           : null,
       resteDu: (json['resteDu'] as num?)?.toDouble(),
       detteTotale: (json['detteChauffeur'] as num?)?.toDouble(),
+      dettes: _dettes(json['creances'] as List?),
+      journeeAVenir: lignes.any((l) =>
+          l['journee'] != null &&
+          DateTime.parse(l['journee'] as String).isAfter(DateTime.now())),
       auVolant: json['chauffeurAuVolant'] as bool?,
     ),
   );
+}
+
+/// Le détail des dettes — ou rien si l'une d'elles ne se lit pas : un détail
+/// incomplet contredirait le total.
+List<DetteRecu> _dettes(List? json) {
+  final dettes = <DetteRecu>[];
+  for (final d in (json ?? const []).cast<Map<String, dynamic>>()) {
+    final nature = switch (d['document']) {
+      'RECETTE' => NatureDette.recette,
+      'COTISATION' => NatureDette.cotisation,
+      'PENALITE' => NatureDette.penalite,
+      _ => null,
+    };
+    final journee = DateTime.tryParse(d['journee'] as String? ?? '');
+    final reste = (d['restant'] as num?)?.toDouble();
+    if (nature == null || journee == null || reste == null) return const [];
+    dettes.add(DetteRecu(nature: nature, journee: journee, reste: reste));
+  }
+  return dettes;
 }
 
 String? _libelleMode(String code) {
